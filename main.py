@@ -13,6 +13,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -81,7 +82,8 @@ class PlantState:
     current percentage and simply rescales the remaining time.
     """
 
-    def __init__(self):
+    def __init__(self, path=CONFIG_PATH):
+        self.path = Path(path)
         self.period_min = DEFAULT_PERIOD_MIN
         self.idle_limit_min = DEFAULT_IDLE_LIMIT_MIN
         self.progress = 0.0   # 0 = seed, 1 = full bloom
@@ -119,9 +121,9 @@ class PlantState:
         return {"period_min": self.period_min, "idle_limit_min": self.idle_limit_min,
                 "progress": self.progress, "wilt": self.wilt}
 
-    def load(self, path=CONFIG_PATH):
+    def load(self):
         try:
-            data = json.loads(Path(path).read_text())
+            data = json.loads(self.path.read_text())
             self.period_min = max(MIN_PERIOD_MIN, float(data.get("period_min", self.period_min)))
             self.idle_limit_min = max(0.1, float(data.get("idle_limit_min", self.idle_limit_min)))
             self.progress = clamp(float(data.get("progress", 0.0)))
@@ -131,9 +133,9 @@ class PlantState:
         except (ValueError, TypeError, OSError) as e:
             print(f"desktop-plant: ignoring unreadable config ({e})", file=sys.stderr)
 
-    def save(self, path=CONFIG_PATH):
+    def save(self):
         try:
-            path = Path(path)
+            path = self.path
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp = path.with_suffix(".tmp")
             tmp.write_text(json.dumps(self.to_dict(), indent=2))
@@ -482,8 +484,15 @@ class PlantWidget(QWidget):
 
 # ==================================================================== main ==
 def main():
-    state = PlantState()
-    state.load()
+    if "--demo" in sys.argv:
+        # Quick manual test: throwaway config, 1-min growth, wilts after 6 s idle.
+        sys.argv.remove("--demo")
+        state = PlantState(Path(tempfile.gettempdir()) / "desktop-plant-demo.json")
+        state.period_min, state.idle_limit_min = 1.0, 0.1
+        print("desktop-plant: demo mode (1 min growth, wilts after 6 s idle, real config untouched)")
+    else:
+        state = PlantState()
+        state.load()
     app = QApplication(sys.argv)
     app.setApplicationName("desktop-plant")
     app.setQuitOnLastWindowClosed(False)  # dialogs closing must not quit the app
