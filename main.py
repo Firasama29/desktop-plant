@@ -39,7 +39,7 @@ DEFAULT_IDLE_LIMIT_MIN = 5.0  # idle time before the plant starts wilting
 MIN_PERIOD_MIN = 1.0
 WILT_SECONDS = 180.0          # idle -> fully wilted
 RECOVER_SECONDS = 20.0        # active again -> fully recovered
-FPS = 20
+FPS = 30
 IDLE_POLL_MS = 1500
 SAVE_EVERY_MS = 5000
 MAX_DT = 2.0                  # a longer gap between ticks is a stall/suspend: ignore it
@@ -325,9 +325,9 @@ class PlantWidget(QWidget):
         self.state.update(dt, self.idle_s)
         # Wilted plants sway slower; phase is integrated so the change is seamless.
         self.phase += dt * lerp(1.3, 0.5, self._wilt_eased())
-        # Only the masked (visible) area needs repainting each frame.
-        grew = self._update_mask(self._pts, WIN_H - POT_H) if self._pts else True
-        self.update() if grew else self.update(self._mask_rect)
+        self.update()
+        if self._pts:
+            self._update_mask(self._pts, WIN_H - POT_H)
 
     def _wilt_eased(self):
         return smooth(self.state.wilt, 0.0, 1.0)
@@ -588,8 +588,7 @@ class PlantWidget(QWidget):
         """Only the plant + pot receive mouse input; everything else is click-through.
 
         The mask is rounded outward and only changed when the plant leaves it (or
-        shrinks well inside it), so we don't hammer the X server every frame.
-        Returns True if the mask changed (the caller then repaints the whole window).
+        shrinks well inside it), so we don't hammer the X server at 30 FPS.
         """
         xs = [pt.x() for pt in pts]
         ys = [pt.y() for pt in pts]
@@ -604,8 +603,6 @@ class PlantWidget(QWidget):
                 or cur.height() > need.height() + slack:
             self._mask_rect = need.adjusted(-8, -8, 8, 8).intersected(self.rect())
             self.setMask(QRegion(self._mask_rect))
-            return True
-        return False
 
     # ---------------------------------------------------------- interaction --
     def event(self, e):
