@@ -1,6 +1,11 @@
 # Desktop Plant
 
-A small plant on the bottom edge of your screen. It grows while you work, wilts while you're idle.
+A small monstera on the bottom edge of your screen. It grows while you work, wilts while you're idle.
+
+It grows from a seed through a rolled-up spear, one heart-shaped leaf, then more leaves, which
+develop random Swiss-cheese holes and edge slits as they mature. There is no flower: fully grown is
+a full leafy plant (status "Fully bloomed") that keeps swaying. Each leaf gets its own repeatable
+hole pattern. When you're idle the stalks bow, the leaves curl and turn yellow-brown.
 
 ## Run (Ubuntu, Xorg)
 
