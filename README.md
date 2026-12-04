@@ -8,12 +8,16 @@ A small plant on the bottom edge of your screen. It grows while you work, wilts 
     python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
     .venv/bin/python main.py
 
+Or just `./run.sh` (creates the venv on first use). `./run.sh --demo` is a quick try-out: 1-minute
+growth, wilts after 6 s idle, throwaway config.
+
 On Wayland it forces `QT_QPA_PLATFORM=xcb` (XWayland) and prints a warning; idle detection and
 positioning may be limited there.
 
 ## Controls
 - Right-click the plant: period +/-5 min, exact period, idle limit, restart, quit.
 - Mouse wheel over the plant: period +/-1 min. Hover for status.
+- Hold the left mouse button on the plant and drag to move it anywhere; the position is remembered.
 - State is saved to `~/.config/desktop-plant/config.json`.
 
 ## Autostart (optional)

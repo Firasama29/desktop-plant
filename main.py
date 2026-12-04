@@ -13,6 +13,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -24,7 +25,7 @@ if _wayland and os.environ.get("QT_QPA_PLATFORM") != "xcb":
     print("desktop-plant: Wayland session detected, running through XWayland (xcb). "
           "Idle detection and window positioning may be limited.", file=sys.stderr)
 
-from PyQt6.QtCore import QEvent, QPointF, QRect, QRectF, Qt, QTimer
+from PyQt6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QTimer
 from PyQt6.QtGui import (QColor, QGuiApplication, QPainter, QPainterPath, QPen,
                          QRegion)
 from PyQt6.QtWidgets import QApplication, QInputDialog, QMenu, QToolTip, QWidget
@@ -81,12 +82,14 @@ class PlantState:
     current percentage and simply rescales the remaining time.
     """
 
-    def __init__(self):
+    def __init__(self, path=CONFIG_PATH):
+        self.path = Path(path)
         self.period_min = DEFAULT_PERIOD_MIN
         self.idle_limit_min = DEFAULT_IDLE_LIMIT_MIN
         self.progress = 0.0   # 0 = seed, 1 = full bloom
         self.wilt = 0.0       # 0 = healthy, 1 = fully wilted
         self.idle = False
+        self.pos = None       # (x, y) of the window if the user dragged it, else None
 
     # -- simulation --
     def update(self, dt, idle_seconds):
@@ -117,23 +120,26 @@ class PlantState:
     # -- persistence (only fractions/settings: closed time never counts) --
     def to_dict(self):
         return {"period_min": self.period_min, "idle_limit_min": self.idle_limit_min,
-                "progress": self.progress, "wilt": self.wilt}
+                "progress": self.progress, "wilt": self.wilt,
+                "pos": list(self.pos) if self.pos else None}
 
-    def load(self, path=CONFIG_PATH):
+    def load(self):
         try:
-            data = json.loads(Path(path).read_text())
+            data = json.loads(self.path.read_text())
             self.period_min = max(MIN_PERIOD_MIN, float(data.get("period_min", self.period_min)))
             self.idle_limit_min = max(0.1, float(data.get("idle_limit_min", self.idle_limit_min)))
             self.progress = clamp(float(data.get("progress", 0.0)))
             self.wilt = clamp(float(data.get("wilt", 0.0)))
+            pos = data.get("pos")
+            self.pos = (int(pos[0]), int(pos[1])) if pos else None
         except FileNotFoundError:
             pass
-        except (ValueError, TypeError, OSError) as e:
+        except (ValueError, TypeError, IndexError, KeyError, OSError) as e:
             print(f"desktop-plant: ignoring unreadable config ({e})", file=sys.stderr)
 
-    def save(self, path=CONFIG_PATH):
+    def save(self):
         try:
-            path = Path(path)
+            path = self.path
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp = path.with_suffix(".tmp")
             tmp.write_text(json.dumps(self.to_dict(), indent=2))
@@ -232,6 +238,9 @@ class PlantWidget(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setFixedSize(WIN_W, WIN_H)
         self.setMouseTracking(True)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        self._drag_offset = None
+        self._drag_origin = None
         self._place_on_screen()
 
         self.idle_s = self.monitor.idle_seconds()
@@ -242,9 +251,36 @@ class PlantWidget(QWidget):
             t.start()
 
     def _place_on_screen(self):
-        """Bottom centre of the usable area (so it sits above the dock/panel)."""
+        """Restore the dragged position if still on a screen, else bottom centre
+        of the usable area (so it sits above the dock/panel)."""
+        if self.state.pos:
+            x, y = self.state.pos
+            pot_centre = QPoint(x + WIN_W // 2, y + WIN_H - POT_H // 2)
+            if any(s.geometry().contains(pot_centre) for s in QGuiApplication.screens()):
+                self.move(x, y)
+                return
         geo = QGuiApplication.primaryScreen().availableGeometry()
         self.move(geo.center().x() - WIN_W // 2, geo.bottom() - WIN_H + 1)
+
+    # ------------------------------------------------------------- dragging --
+    def mousePressEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton:
+            self._drag_offset = e.globalPosition().toPoint() - self.pos()
+            self._drag_origin = self.pos()
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            QToolTip.hideText()
+
+    def mouseMoveEvent(self, e):
+        if self._drag_offset is not None:
+            self.move(e.globalPosition().toPoint() - self._drag_offset)
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton and self._drag_offset is not None:
+            self._drag_offset = None
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+            if self.pos() != self._drag_origin:  # a plain click must not pin the position
+                self.state.pos = (self.x(), self.y())
+                self.state.save()  # remember the spot right away
 
     # ------------------------------------------------------------- updating --
     def _poll_idle(self):
@@ -482,8 +518,15 @@ class PlantWidget(QWidget):
 
 # ==================================================================== main ==
 def main():
-    state = PlantState()
-    state.load()
+    if "--demo" in sys.argv:
+        # Quick manual test: throwaway config, 1-min growth, wilts after 6 s idle.
+        sys.argv.remove("--demo")
+        state = PlantState(Path(tempfile.gettempdir()) / "desktop-plant-demo.json")
+        state.period_min, state.idle_limit_min = 1.0, 0.1
+        print("desktop-plant: demo mode (1 min growth, wilts after 6 s idle, real config untouched)")
+    else:
+        state = PlantState()
+        state.load()
     app = QApplication(sys.argv)
     app.setApplicationName("desktop-plant")
     app.setQuitOnLastWindowClosed(False)  # dialogs closing must not quit the app
