@@ -134,7 +134,7 @@ class PlantState:
             self.pos = (int(pos[0]), int(pos[1])) if pos else None
         except FileNotFoundError:
             pass
-        except (ValueError, TypeError, OSError) as e:
+        except (ValueError, TypeError, IndexError, KeyError, OSError) as e:
             print(f"desktop-plant: ignoring unreadable config ({e})", file=sys.stderr)
 
     def save(self):
@@ -240,6 +240,7 @@ class PlantWidget(QWidget):
         self.setMouseTracking(True)
         self.setCursor(Qt.CursorShape.OpenHandCursor)
         self._drag_offset = None
+        self._drag_origin = None
         self._place_on_screen()
 
         self.idle_s = self.monitor.idle_seconds()
@@ -265,6 +266,7 @@ class PlantWidget(QWidget):
     def mousePressEvent(self, e):
         if e.button() == Qt.MouseButton.LeftButton:
             self._drag_offset = e.globalPosition().toPoint() - self.pos()
+            self._drag_origin = self.pos()
             self.setCursor(Qt.CursorShape.ClosedHandCursor)
             QToolTip.hideText()
 
@@ -276,8 +278,9 @@ class PlantWidget(QWidget):
         if e.button() == Qt.MouseButton.LeftButton and self._drag_offset is not None:
             self._drag_offset = None
             self.setCursor(Qt.CursorShape.OpenHandCursor)
-            self.state.pos = (self.x(), self.y())
-            self.state.save()  # remember the spot right away
+            if self.pos() != self._drag_origin:  # a plain click must not pin the position
+                self.state.pos = (self.x(), self.y())
+                self.state.save()  # remember the spot right away
 
     # ------------------------------------------------------------- updating --
     def _poll_idle(self):
