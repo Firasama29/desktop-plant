@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Desktop Plant
+Comment=A plant that grows while you work and wilts while you're away
+Exec=@PYTHON@ @DIR@/main.py
+X-GNOME-Autostart-enabled=true
+Terminal=false
