@@ -25,7 +25,7 @@ if _wayland and os.environ.get("QT_QPA_PLATFORM") != "xcb":
     print("desktop-plant: Wayland session detected, running through XWayland (xcb). "
           "Idle detection and window positioning may be limited.", file=sys.stderr)
 
-from PyQt6.QtCore import QEvent, QPointF, QRect, QRectF, Qt, QTimer
+from PyQt6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QTimer
 from PyQt6.QtGui import (QColor, QGuiApplication, QPainter, QPainterPath, QPen,
                          QRegion)
 from PyQt6.QtWidgets import QApplication, QInputDialog, QMenu, QToolTip, QWidget
@@ -89,6 +89,7 @@ class PlantState:
         self.progress = 0.0   # 0 = seed, 1 = full bloom
         self.wilt = 0.0       # 0 = healthy, 1 = fully wilted
         self.idle = False
+        self.pos = None       # (x, y) of the window if the user dragged it, else None
 
     # -- simulation --
     def update(self, dt, idle_seconds):
@@ -119,7 +120,8 @@ class PlantState:
     # -- persistence (only fractions/settings: closed time never counts) --
     def to_dict(self):
         return {"period_min": self.period_min, "idle_limit_min": self.idle_limit_min,
-                "progress": self.progress, "wilt": self.wilt}
+                "progress": self.progress, "wilt": self.wilt,
+                "pos": list(self.pos) if self.pos else None}
 
     def load(self):
         try:
@@ -128,6 +130,8 @@ class PlantState:
             self.idle_limit_min = max(0.1, float(data.get("idle_limit_min", self.idle_limit_min)))
             self.progress = clamp(float(data.get("progress", 0.0)))
             self.wilt = clamp(float(data.get("wilt", 0.0)))
+            pos = data.get("pos")
+            self.pos = (int(pos[0]), int(pos[1])) if pos else None
         except FileNotFoundError:
             pass
         except (ValueError, TypeError, OSError) as e:
@@ -234,6 +238,8 @@ class PlantWidget(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setFixedSize(WIN_W, WIN_H)
         self.setMouseTracking(True)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        self._drag_offset = None
         self._place_on_screen()
 
         self.idle_s = self.monitor.idle_seconds()
@@ -244,9 +250,34 @@ class PlantWidget(QWidget):
             t.start()
 
     def _place_on_screen(self):
-        """Bottom centre of the usable area (so it sits above the dock/panel)."""
+        """Restore the dragged position if still on a screen, else bottom centre
+        of the usable area (so it sits above the dock/panel)."""
+        if self.state.pos:
+            x, y = self.state.pos
+            pot_centre = QPoint(x + WIN_W // 2, y + WIN_H - POT_H // 2)
+            if any(s.geometry().contains(pot_centre) for s in QGuiApplication.screens()):
+                self.move(x, y)
+                return
         geo = QGuiApplication.primaryScreen().availableGeometry()
         self.move(geo.center().x() - WIN_W // 2, geo.bottom() - WIN_H + 1)
+
+    # ------------------------------------------------------------- dragging --
+    def mousePressEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton:
+            self._drag_offset = e.globalPosition().toPoint() - self.pos()
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            QToolTip.hideText()
+
+    def mouseMoveEvent(self, e):
+        if self._drag_offset is not None:
+            self.move(e.globalPosition().toPoint() - self._drag_offset)
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton and self._drag_offset is not None:
+            self._drag_offset = None
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+            self.state.pos = (self.x(), self.y())
+            self.state.save()  # remember the spot right away
 
     # ------------------------------------------------------------- updating --
     def _poll_idle(self):
