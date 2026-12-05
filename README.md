@@ -20,6 +20,13 @@ positioning may be limited there.
 - Hold the left mouse button on the plant and drag to move it anywhere; the position is remembered.
 - State is saved to `~/.config/desktop-plant/config.json`.
 
+## App launcher (optional)
+
+    ./install-launcher.sh
+
+Adds "Desktop Plant" with its icon to your app grid and search. Opening it while the plant is
+already running does nothing (only one copy runs). Re-run it if you move this folder.
+
 ## Autostart (optional)
 
     mkdir -p ~/.config/autostart
