@@ -7,6 +7,8 @@ develop random Swiss-cheese holes and edge slits as they mature. There is no flo
 a full leafy plant (status "Fully bloomed") that keeps swaying. Each leaf gets its own repeatable
 hole pattern. When you're idle the stalks bow, the leaves curl and turn yellow-brown.
 
+![Monstera growing, then wilting: sprout, first leaf, more leaves, fully grown, half wilted, fully wilted](docs/monstera.png)
+
 ## Run (Ubuntu, Xorg)
 
     sudo apt install xprintidle libxcb-cursor0   # xprintidle = idle fallback; libxcb-cursor0 = needed by Qt 6.5+
