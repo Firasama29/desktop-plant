@@ -5,6 +5,11 @@ set -e
 DIR="$(cd "$(dirname "$0")" && pwd)"
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
 
+# The paths go into a .desktop Exec line, where quotes, backslashes, backticks, $ and % are special.
+case "$DIR$HOME" in
+  *[\\\"\`\$%]*) echo "Paths containing \\ \" \` \$ or % are not supported." >&2; exit 1 ;;
+esac
+
 for sz in 512 256 128 64 48 32; do
   install -D -m 644 "$DIR/assets/icons/$sz.png" "$DATA/icons/hicolor/${sz}x${sz}/apps/desktop-plant.png"
 done
@@ -16,7 +21,7 @@ cat > "$DATA/applications/desktop-plant.desktop" <<EOF
 Type=Application
 Name=Desktop Plant
 Comment=A plant that grows while you work and wilts while you're away
-Exec=flock -n $HOME/.cache/desktop-plant.lock $DIR/run.sh
+Exec=flock -n "$HOME/.cache/desktop-plant.lock" "$DIR/run.sh"
 Path=$DIR
 Icon=desktop-plant
 StartupWMClass=desktop-plant

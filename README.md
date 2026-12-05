@@ -31,12 +31,15 @@ positioning may be limited there.
 
     ./install-launcher.sh
 
-Adds "Desktop Plant" with its icon to your app grid and search. Opening it while the plant is
+Needs `flock` (util-linux, preinstalled on Ubuntu). Adds "Desktop Plant" with its icon to your app grid and search. Opening it while the plant is
 already running does nothing (only one copy runs). Re-run it if you move this folder.
 
 While it runs the plant behaves like a normal app: the dock shows it as running, clicking the dock
 icon focuses it, and right-click -> Quit closes it (so it also shows in Alt+Tab). You can still
 quit from the plant's own right-click menu.
+
+The icons in `assets/icons/` are generated from the plant's own leaf drawing:
+`.venv/bin/python tools/make_icon.py`.
 
 ## Autostart (optional)
 
