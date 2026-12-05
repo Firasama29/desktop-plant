@@ -9,6 +9,7 @@ Classes
 import json
 import math
 import os
+import random
 import shutil
 import signal
 import subprocess
@@ -27,7 +28,7 @@ if _wayland and os.environ.get("QT_QPA_PLATFORM") != "xcb":
 
 from PyQt6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QTimer
 from PyQt6.QtGui import (QColor, QGuiApplication, QPainter, QPainterPath, QPen,
-                         QRegion)
+                         QPixmap, QRegion, QTransform)
 from PyQt6.QtWidgets import QApplication, QInputDialog, QMenu, QToolTip, QWidget
 
 CONFIG_PATH = Path.home() / ".config" / "desktop-plant" / "config.json"
@@ -56,16 +57,6 @@ def smooth(x, a, b):
 
 def lerp(a, b, t):
     return a + (b - a) * t
-
-
-def keyframes(x, keys, values):
-    """Piecewise-linear interpolation through (keys, values); clamps at the ends."""
-    if x <= keys[0]:
-        return values[0]
-    for i in range(1, len(keys)):
-        if x <= keys[i]:
-            return lerp(values[i - 1], values[i], (x - keys[i - 1]) / (keys[i] - keys[i - 1]))
-    return values[-1]
 
 
 def mix(c1, c2, t):
@@ -202,20 +193,59 @@ class IdleMonitor:
 # Window / drawing geometry (pixels)
 WIN_W, WIN_H = 300, 330
 POT_W, POT_H = 80, 46
-STEM_KEYS = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]       # stages: seed, sprout, stem, leaves, bud, flower
-STEM_LEN = [0.0, 14.0, 70.0, 115.0, 145.0, 165.0]  # stem length at each stage
-SEGMENTS = 22
-MASK_MARGIN = 52   # room around the stem for leaves / flower head in the input mask
+MASK_MARGIN = 14   # slack around the leaves in the input mask
 
-# (fraction along stem, growth start, growth end, max length)
-LEAF_PAIRS = [(0.30, 0.10, 0.35, 26), (0.50, 0.35, 0.55, 34), (0.68, 0.50, 0.65, 30)]
+# One entry per leaf, drawn back to front:
+#   (grow_start, grow_end, split_start, split_end, lean_deg, petiole_len, leaf_size, sway_offset)
+# Growth fractions are 0..1 of the whole growth period, so leaves appear one after
+# another and only start to split (monstera fenestration) once they are big.
+LEAVES = [
+    (0.10, 0.50, 0.55, 0.90,   0, 156, 80, 0.0),   # first leaf: the "small stem" stage
+    (0.30, 0.65, 0.65, 0.95, -40, 124, 68, 1.7),
+    (0.40, 0.75, 0.70, 1.00,  42, 130, 72, 3.1),
+    (0.55, 0.88, 0.80, 1.00, -74,  74, 54, 4.4),
+    (0.62, 0.95, 0.85, 1.00,  76,  80, 56, 5.6),
+]
 
-C_STEM, C_STEM_WILT = QColor(70, 160, 75), QColor(125, 112, 60)
-C_LEAF, C_LEAF_VEIN = QColor(72, 176, 84), QColor(40, 120, 55)
-C_LEAF_WILT = QColor(170, 138, 50)
-C_PETAL, C_PETAL_IN = QColor(236, 72, 153), QColor(250, 160, 210)
-C_PETAL_WILT = QColor(150, 124, 112)
-C_CENTER, C_CENTER_WILT = QColor(250, 204, 21), QColor(140, 110, 40)
+# Monstera leaf anatomy in unit-leaf coordinates (length 1, midrib along +x).
+# Lateral veins leave the midrib at VEIN_X and run outward, angled toward the tip.
+# Slits are cut between the veins, holes are punched along them.
+VEIN_ANGLES = tuple(math.radians(a) for a in (66, 55, 44))   # fan out toward the tip
+VEIN_X = (0.12, 0.31, 0.50)
+SLIT_X = tuple(x + 0.10 for x in VEIN_X)
+SLIT_LEN = (1.0, 0.95, 0.80)
+
+
+def slit_shape(x0, side, length, depth, angle):
+    """A narrow cut following a vein: tapered, slightly bowed toward the tip, with
+    a rounded inner end. `depth` (0..1) is how far in from the edge it reaches."""
+    c, s = math.cos(angle), math.sin(angle)
+    t0, n = 1.0 - depth, 8
+    centre = []
+    for i in range(n + 1):
+        t = lerp(t0, 1.0, i / n)
+        d = length * t
+        centre.append((x0 + d * c + 0.06 * t * t, side * (0.21 + d * s), lerp(0.016, 0.060, t)))
+    left = [(x - side * s * hw, y + c * hw) for x, y, hw in centre]
+    right = [(x + side * s * hw, y - c * hw) for x, y, hw in centre]
+    path = QPainterPath(QPointF(*left[0]))
+    for pt in left[1:] + right[::-1]:
+        path.lineTo(QPointF(*pt))
+    # Rounded inner end as part of the same outline (a separate circle would
+    # overlap the strip and cancel itself out when erased).
+    x, y, hw = centre[0]
+    for i in range(1, 8):
+        phi = math.pi * i / 8
+        path.lineTo(QPointF(x + hw * (side * s * math.cos(phi) - c * math.sin(phi)),
+                            y + hw * (-c * math.cos(phi) - side * s * math.sin(phi))))
+    path.closeSubpath()
+    return path
+
+
+C_STEM, C_STEM_WILT = QColor(86, 150, 72), QColor(125, 112, 60)
+C_LEAF, C_LEAF_EDGE = QColor(34, 139, 84), QColor(18, 96, 56)
+C_LEAF_WILT, C_LEAF_EDGE_WILT = QColor(176, 142, 52), QColor(120, 90, 36)
+C_RIB = QColor(168, 226, 160)
 C_POT, C_POT_RIM, C_SOIL = QColor(196, 106, 64), QColor(168, 84, 48), QColor(84, 56, 38)
 
 
@@ -303,85 +333,216 @@ class PlantWidget(QWidget):
         return smooth(self.state.wilt, 0.0, 1.0)
 
     # -------------------------------------------------------------- drawing --
-    def _stem_points(self, base, g, w):
-        """Polyline for the stem. Wilt bends the upper part over; sway wobbles it."""
-        length = keyframes(g, STEM_KEYS, STEM_LEN)
-        seg = length / SEGMENTS
-        sway_amp = lerp(0.16, 0.05, w)
-        sway = sway_amp * (math.sin(self.phase) + 0.4 * math.sin(self.phase * 0.63 + 1.0))
-        bend_total = w * 2.1                      # radians of droop over the whole stem
-        weights = [((i + 1) / SEGMENTS) ** 1.6 for i in range(SEGMENTS)]
-        wsum = sum(weights)
-        pts, theta = [QPointF(base)], -math.pi / 2
-        for i in range(SEGMENTS):
-            s = (i + 1) / SEGMENTS
-            theta += bend_total * weights[i] / wsum + sway * s / SEGMENTS * 2.0
-            last = pts[-1]
-            pts.append(QPointF(last.x() + math.cos(theta) * seg, last.y() + math.sin(theta) * seg))
-        return pts, theta
+    _leaf_cache = {}
+    _design_cache = {}
+    _HEART = None
 
-    def _draw_leaf(self, p, origin, side, tilt_deg, size, w, color):
-        """One leaf: a pointed blade that droops, narrows and curls with wilt."""
-        if size < 1.0:
-            return
-        length = size * (1 - 0.25 * w)
-        width = size * 0.38 * (1 - 0.45 * w)
-        curl = length * 0.38 * w                         # tip curls downward
-        angle = lerp(-35.0, 72.0, w) + side * tilt_deg * 0.7
+    @classmethod
+    def _heart(cls):
+        """Unit leaf outline: length 1, notch at the origin, tip at +x."""
+        if cls._HEART is None:
+            h = QPainterPath(QPointF(1.0, 0.0))
+            h.cubicTo(0.80, -0.58, 0.34, -0.84, -0.02, -0.54)
+            h.cubicTo(-0.26, -0.36, -0.06, -0.10, 0.06, 0.0)
+            h.cubicTo(-0.06, 0.10, -0.26, 0.36, -0.02, 0.54)
+            h.cubicTo(0.34, 0.84, 0.80, 0.58, 1.0, 0.0)
+            h.closeSubpath()
+            cls._HEART = h
+        return cls._HEART
+
+    @classmethod
+    def _leaf_design(cls, variant):
+        """Random-but-repeatable fenestration for one leaf (seeded by `variant`).
+
+        Real leaves are irregular and asymmetric: holes scattered between the
+        veins in all sizes, oriented along them, plus a couple of slits at the
+        edge. Each hole/slit gets its own growth threshold, so they appear one
+        by one as the leaf matures.
+        """
+        if variant in cls._design_cache:
+            return cls._design_cache[variant]
+        rng = random.Random(variant * 7919 + 13)
+        heart = cls._heart()
+        slits, holes = [], []
+        for side in (-1, 1):
+            # Two edge slits per side, picked from the vein gaps, jittered.
+            side_slits = []
+            for k in sorted(rng.sample(range(len(SLIT_X)), 2)):
+                side_slits.append((SLIT_X[k] + rng.uniform(-0.03, 0.03),
+                                   SLIT_LEN[k] * rng.uniform(0.85, 1.0),
+                                   VEIN_ANGLES[k] + math.radians(rng.uniform(-5, 5)),
+                                   rng.uniform(0.35, 0.65), side))
+            slits += side_slits
+            slit_lines = []                        # sample points along each slit, to keep holes clear
+            for x0, ln, ang, _, sd in side_slits:
+                slit_lines += [(x0 + ln * t * math.cos(ang), sd * (0.21 + ln * t * math.sin(ang)))
+                               for t in (i / 10 for i in range(11))]
+            placed = []
+            for _ in range(400):
+                if len(placed) >= 10:
+                    break
+                u = rng.uniform(0.08, 0.78)                       # where along the midrib
+                d = rng.uniform(0.12, 0.62)                       # how far out along the vein
+                ang = lerp(math.radians(68), math.radians(40), (u - 0.08) / 0.7)
+                cx, cy = u + d * math.cos(ang), side * d * math.sin(ang)
+                rx = rng.uniform(0.028, 0.095)
+                ry = rx * rng.uniform(0.35, 0.6)
+                rot = side * (math.degrees(ang) + rng.uniform(-14, 14))
+                # Must stay well inside the blade, clear of the midrib, slits and other holes.
+                t = QTransform().translate(cx, cy).rotate(rot)
+                ends = [t.map(QPointF(px * 1.5, py * 1.5)) for px, py in
+                        ((rx, 0), (-rx, 0), (0, ry), (0, -ry))] + [QPointF(cx, cy)]
+                if not all(heart.contains(e) for e in ends) or abs(cy) < ry + 0.05:
+                    continue
+                if any(math.hypot(cx - x, cy - y) < 0.075 + rx for x, y in slit_lines):
+                    continue
+                if any(math.hypot(cx - ox, cy - oy) < (rx + orx) * 1.25 + 0.02 for ox, oy, orx in placed):
+                    continue
+                placed.append((cx, cy, rx))
+                holes.append((cx, cy, rx, ry, rot, rng.uniform(0.05, 0.85)))
+        cls._design_cache[variant] = (slits, holes)
+        return cls._design_cache[variant]
+
+    @classmethod
+    def _leaf_path(cls, split, variant=0):
+        """(outline, cuts) of one unit-size leaf at maturity `split` (0..1), cached in
+        1/20 steps. Cuts are erased from the drawn leaf by the caller rather than
+        boolean-subtracted (Qt's path ops mangle curved outlines)."""
+        q = round(split * 20)
+        key = (q, variant)
+        if key in cls._leaf_cache:
+            return cls._leaf_cache[key]
+        sp = q / 20.0
+        slits, holes = cls._leaf_design(variant)
+        cuts = QPainterPath()
+        cuts.setFillRule(Qt.FillRule.WindingFill)
+        for x0, ln, ang, thr, side in slits:
+            depth = smooth(sp, thr, thr + 0.4)
+            if depth > 0:
+                cuts.addPath(slit_shape(x0, side, ln, depth, ang))
+        for cx, cy, rx, ry, rot, thr in holes:
+            grow = smooth(sp, thr * 0.9, thr * 0.9 + 0.25)
+            if grow > 0:
+                oval = QPainterPath()
+                oval.addEllipse(QPointF(0, 0), rx * grow, ry * grow)
+                cuts.addPath(QTransform().translate(cx, cy).rotate(rot).map(oval))
+        cls._leaf_cache[key] = (cls._heart(), cuts)
+        return cls._leaf_cache[key]
+
+    _pix_cache = {}
+
+    def _leaf_pixmap(self, size, wf, split, w, variant=0):
+        """A leaf pre-rendered to a small bitmap (cached), so each frame only has to
+        move and rotate it instead of rebuilding and filling its paths.
+
+        Parameters are quantised so the cache stays small; steps are under a pixel
+        or a few percent of colour, far too small to see while the plant grows.
+        """
+        key = (max(1, round(size)), round(wf * 50), round(split * 20), round(w * 40), variant)
+        hit = self._pix_cache.get(key)
+        if hit:
+            return hit
+        sz, wfq, spq, wq = key[0], key[1] / 50, key[2] / 20, key[3] / 40
+        dpr = self.devicePixelRatioF()
+        ox, oy = 0.3 * sz + 3, 0.86 * sz * wfq + 3        # where the leaf notch sits in the bitmap
+        pm = QPixmap(int((1.35 * sz + 6) * dpr) + 1, int((1.72 * sz * wfq + 6) * dpr) + 1)
+        pm.setDevicePixelRatio(dpr)
+        pm.fill(Qt.GlobalColor.transparent)
+        q = QPainter(pm)
+        q.setRenderHint(QPainter.RenderHint.Antialiasing)
+        q.translate(ox, oy)
+        q.scale(sz, sz * wfq)
+        q.setBrush(mix(C_LEAF, C_LEAF_WILT, wq * 0.9))
+        leaf, cuts = self._leaf_path(spq, variant)
+        edge = QPen(mix(C_LEAF_EDGE, C_LEAF_EDGE_WILT, wq * 0.9), 1.0)
+        edge.setCosmetic(True)
+        edge.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        q.setPen(edge)
+        q.drawPath(leaf)
+        # Lateral veins, only inside the blade (so never across a hole).
+        vein_col = mix(C_RIB, C_LEAF_WILT, wq * 0.8)
+        vein_col.setAlpha(120)
+        vein = QPen(vein_col, 0.9)
+        vein.setCosmetic(True)
+        q.save()
+        q.setClipPath(leaf)
+        q.setPen(vein)
+        for xv, ang in zip(VEIN_X, VEIN_ANGLES):
+            for side in (-1, 1):
+                q.drawLine(QPointF(xv, 0), QPointF(xv + 1.0 * math.cos(ang), side * 1.0 * math.sin(ang)))
+        q.restore()
+        # Erase the slits and holes (this keeps the rounded outline intact), then
+        # outline their edges, but only where they cut into the blade.
+        q.setCompositionMode(QPainter.CompositionMode.CompositionMode_Clear)
+        q.setPen(Qt.PenStyle.NoPen)
+        q.drawPath(cuts)
+        q.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
+        q.save()
+        q.setClipPath(leaf)
+        q.setBrush(Qt.BrushStyle.NoBrush)
+        q.setPen(edge)
+        q.drawPath(cuts)
+        q.restore()
+        rib = QPen(mix(C_RIB, C_LEAF_WILT, wq * 0.8), 1.4)
+        rib.setCosmetic(True)
+        q.setPen(rib)
+        q.drawLine(QPointF(0.02, 0), QPointF(0.9, 0))
+        q.end()
+        if len(self._pix_cache) > 400:
+            self._pix_cache.clear()
+        self._pix_cache[key] = (pm, ox, oy)
+        return self._pix_cache[key]
+
+    def _draw_leaf(self, p, base, spec, g, w, variant=0):
+        """One petiole (stalk) plus its heart-shaped leaf. Returns points for the input mask."""
+        g0, g1, s0, s1, lean, plen, size, off = spec
+        u = smooth(g, g0, g1)
+        if u <= 0:
+            return []
+        side = 1 if lean >= 0 else -1
+        sway = (math.sin(self.phase + off) + 0.4 * math.sin(self.phase * 0.63 + off * 1.7)) \
+            * lerp(1.0, 0.35, w)
+
+        # Petiole: grows first, then bows over toward the outside when wilted.
+        length = plen * smooth(u, 0.0, 0.7) * (1 - 0.18 * w)
+        theta = math.radians(lean + side * w * 70)
+        ctrl_a = theta * 0.35                                # arch: rises, then curves out
+        attach = QPointF(base.x() + length * math.sin(theta) + sway * length * 0.06,
+                         base.y() - length * math.cos(theta) + w * length * 0.15)
+        # Leaf size/angle: starts as a rolled-up spear (narrow), unfurls, then splits.
+        size_now = size * (0.06 + 0.94 * smooth(u, 0.2, 1.0))
+        width = (0.15 + 0.85 * smooth(u, 0.4, 1.0)) * (1 - 0.35 * w)   # wilt curls it inward
+        alpha = lerp(90 - 0.6 * lean - (12 if lean == 0 else 0), 90, w * 0.7) + sway * 4
+        a = math.radians(alpha)
+        ca, sa = math.cos(a), math.sin(a)
+        ext = [(1.0, 0.0), (0.3, 0.82 * width), (0.3, -0.82 * width),
+               (-0.1, 0.55 * width), (-0.1, -0.55 * width)]
+        # Wilted leaves rest on the pot rim and never poke out of the window.
+        lowest = max(size_now * (x * sa + y * ca) for x, y in ext)
+        attach.setY(min(attach.y(), base.y() - 6 - lowest))
+        reach = size_now * 0.9 + 4
+        attach.setX(max(reach, min(WIN_W - reach, attach.x())))
+        ctrl = QPointF(base.x() + 0.6 * length * math.sin(ctrl_a),
+                       base.y() - 0.6 * length * math.cos(ctrl_a))
+        stem = QPainterPath(base)
+        stem.quadTo(ctrl, attach)
+        pen = QPen(mix(C_STEM, C_STEM_WILT, w * 0.9), lerp(1.5, 4.0, smooth(u, 0, 0.6)))
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        p.setPen(pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPath(stem)
+
+        pm, ox, oy = self._leaf_pixmap(size_now, width, smooth(g, s0, s1), w, variant)
         p.save()
-        p.translate(origin)
-        p.scale(side, 1)
-        p.rotate(angle)
-        path = QPainterPath(QPointF(0, 0))
-        path.quadTo(length * 0.5, -width, length, curl)
-        path.quadTo(length * 0.5, width * 0.9 + curl * 0.3, 0, 0)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(color)
-        p.drawPath(path)
-        p.setPen(QPen(mix(C_LEAF_VEIN, C_LEAF_WILT, w * 0.8), 1.2))
-        p.drawLine(QPointF(0, 0), QPointF(length * 0.85, curl * 0.85))
+        p.translate(attach)
+        p.rotate(alpha)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        p.drawPixmap(QPointF(-ox, -oy), pm)
         p.restore()
 
-    def _draw_head(self, p, tip, tip_theta, g, w):
-        """Bud that opens into a flower; nods over when wilted."""
-        r_bud = 3 + 11 * smooth(g, 0.55, 0.80)
-        if g < 0.55:
-            return
-        openness = smooth(g, 0.80, 1.0)
-        p.save()
-        p.translate(tip)
-        p.rotate(math.degrees(tip_theta) + 90 + w * 38)   # face follows stem, then bows
-        p.scale(1.0, 1.0 - 0.3 * w)                       # nodding head looks side-on
-        p.setPen(Qt.PenStyle.NoPen)
-        green = mix(C_STEM, C_STEM_WILT, w)
-        petal = mix(C_PETAL, C_PETAL_WILT, w * 0.9)
-        petal_in = mix(C_PETAL_IN, C_PETAL_WILT, w * 0.9)
-
-        # Petals: outer ring, then a smaller inner ring.
-        plen = lerp(2, 30, openness) * (1 - 0.3 * w)
-        pwid = lerp(3, 11, openness) * (1 - 0.25 * w)
-        for ring, (n, scale, col, off) in enumerate([(8, 1.0, petal, 0.0), (8, 0.68, petal_in, 22.5)]):
-            p.setBrush(col)
-            for i in range(n):
-                p.save()
-                p.rotate(i * 360.0 / n + off)
-                p.drawEllipse(QPointF(0, -plen * scale * 0.5), pwid * (0.6 + 0.4 * scale),
-                              plen * scale * 0.5)
-                p.restore()
-        # Centre disc.
-        p.setBrush(mix(C_CENTER, C_CENTER_WILT, w))
-        p.drawEllipse(QPointF(0, 0), 8 * openness, 8 * openness)
-        # Green bud covers the petals until they open, leaving a small calyx behind.
-        cover = 1.0 - smooth(g, 0.84, 0.95)
-        bud = QColor(mix(green, petal, smooth(g, 0.72, 0.84) * 0.6))
-        bud.setAlphaF(cover)
-        p.setBrush(bud)
-        p.drawEllipse(QPointF(0, -r_bud * 0.6), r_bud * 0.8, r_bud)
-        calyx = QColor(green)
-        calyx.setAlphaF(smooth(g, 0.8, 0.9))
-        p.setBrush(calyx)
-        p.drawEllipse(QPointF(0, 2), 6, 4)
-        p.restore()
+        # Extents for the click-through mask.
+        return [attach] + [QPointF(attach.x() + size_now * (x * ca - y * sa),
+                                   attach.y() + size_now * (x * sa + y * ca)) for x, y in ext]
 
     def _draw_pot(self, p, cx, top):
         p.setPen(Qt.PenStyle.NoPen)
@@ -400,7 +561,6 @@ class PlantWidget(QWidget):
         g, w = self.state.progress, self._wilt_eased()
         cx, pot_top = WIN_W / 2, WIN_H - POT_H
         soil_y = pot_top + 3
-        base = QPointF(cx, soil_y)
 
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -416,32 +576,9 @@ class PlantWidget(QWidget):
             p.setBrush(seed)
             p.drawEllipse(QPointF(cx, soil_y - 3), 5, 3.5)
 
-        pts, tip_theta = self._stem_points(base, g, w)
-
-        # Stem width and colour.
-        stem_col = mix(C_STEM, C_STEM_WILT, w * 0.9)
-        pen = QPen(stem_col, lerp(1.5, 5.0, smooth(g, 0.0, 0.5)))
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-        if g > 0.02:
-            path = QPainterPath(pts[0])
-            for pt in pts[1:]:
-                path.lineTo(pt)
-            p.setPen(pen)
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawPath(path)
-
-        # Leaves along the stem (tilt = how far the stem leans from vertical there).
-        leaf_col = mix(C_LEAF, C_LEAF_WILT, w * 0.9)
-        for frac, g0, g1, max_len in LEAF_PAIRS:
-            size = max_len * smooth(g, g0, g1)
-            i = max(1, min(SEGMENTS, round(frac * SEGMENTS)))
-            a = math.atan2(pts[i].y() - pts[i - 1].y(), pts[i].x() - pts[i - 1].x())
-            tilt = math.degrees(a) + 90
-            for side in (1, -1):
-                self._draw_leaf(p, pts[i], side, tilt, size, w, leaf_col)
-
-        self._draw_head(p, pts[-1], tip_theta, g, w)
+        pts = [QPointF(cx, soil_y)]
+        for i, spec in enumerate(LEAVES):
+            pts += self._draw_leaf(p, QPointF(cx + spec[4] * 0.08, soil_y), spec, g, w, i)
         self._draw_pot(p, cx, pot_top)
         p.end()
         self._pts = pts  # used by the tick to keep the input mask in sync
@@ -523,6 +660,7 @@ def main():
         sys.argv.remove("--demo")
         state = PlantState(Path(tempfile.gettempdir()) / "desktop-plant-demo.json")
         state.period_min, state.idle_limit_min = 1.0, 0.1
+        state.progress = 0.9   # start nearly grown so the leaves show right away
         print("desktop-plant: demo mode (1 min growth, wilts after 6 s idle, real config untouched)")
     else:
         state = PlantState()
