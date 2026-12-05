@@ -260,8 +260,11 @@ class PlantWidget(QWidget):
         self._pts = None
         self._last = time.monotonic()
 
-        # Frameless, transparent, always on top, no taskbar entry, never steals focus.
-        self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool |
+        # Frameless, transparent, always on top, never steals focus. Deliberately NOT a
+        # Qt.Tool window: tool windows are skip-taskbar, so the dock would not see the
+        # plant as a running app (no running dot, no right-click Quit).
+        self.setWindowTitle("Desktop Plant")
+        self.setWindowFlags(Qt.WindowType.FramelessWindowHint |
                             Qt.WindowType.WindowStaysOnTopHint |
                             Qt.WindowType.WindowDoesNotAcceptFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
@@ -291,6 +294,11 @@ class PlantWidget(QWidget):
                 return
         geo = QGuiApplication.primaryScreen().availableGeometry()
         self.move(geo.center().x() - WIN_W // 2, geo.bottom() - WIN_H + 1)
+
+    def closeEvent(self, e):
+        """The dock's Quit (and Alt+F4) close the window; closing the only window quits."""
+        QApplication.quit()
+        e.accept()
 
     # ------------------------------------------------------------- dragging --
     def mousePressEvent(self, e):
@@ -673,6 +681,9 @@ def main():
     signal.signal(signal.SIGTERM, lambda *_: app.quit())
     widget = PlantWidget(state, IdleMonitor())
     widget.show()
+    # It opens without taking focus, which GNOME flags as "demands attention" (a pulsing
+    # dock icon / "is ready" popup). Clear that once the window is up.
+    QTimer.singleShot(400, lambda: QApplication.alert(widget, 0))
     sys.exit(app.exec())
 
 
