@@ -25,6 +25,11 @@ positioning may be limited there.
 The plant is drawn at 75% of its design size so it blocks less of the screen. Change `SCALE` near the top
 of `main.py` (1.0 = original size).
 
+## Finish cue
+When the growth period ends, the plant hops five times, popping a burst of leaves, petals and pollen
+each time that flutter down (about 4 s in total). A faint glow then stays on the pot until
+you hover or click the plant (or restart growth). No sound.
+
 ## Controls
 - Right-click the plant: period +/-5 min, exact period, idle limit, restart, quit.
 - Mouse wheel over the plant: period +/-1 min. Hover, or left-click without dragging, to see how much time is left.
