@@ -27,7 +27,7 @@ of `main.py` (1.0 = original size).
 
 ## Controls
 - Right-click the plant: period +/-5 min, exact period, idle limit, restart, quit.
-- Mouse wheel over the plant: period +/-1 min. Hover for status.
+- Mouse wheel over the plant: period +/-1 min. Hover, or left-click without dragging, to see the status and the time left.
 - Hold the left mouse button on the plant and drag to move it anywhere; the position is remembered.
 - State is saved to `~/.config/desktop-plant/config.json`.
 

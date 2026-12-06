@@ -101,6 +101,18 @@ class PlantState:
         self.period_min = max(MIN_PERIOD_MIN, float(minutes))
 
     @property
+    def time_left_text(self):
+        """Time until full bloom, e.g. '12 min 30 s left' ('' once fully grown)."""
+        if self.progress >= 1.0:
+            return ""
+        secs = math.ceil(round((1.0 - self.progress) * self.period_min * 60.0, 3))
+        h, rem = divmod(secs, 3600)
+        m, sec = divmod(rem, 60)
+        text = " ".join(part for part in (f"{h} h" if h else "", f"{m} min" if m else "",
+                                          f"{sec} s" if sec and not h else "") if part)
+        return f"{text} left" + (" (paused)" if self.idle else "")
+
+    @property
     def status(self):
         if self.idle:
             return "Paused (idle)" if self.wilt < 0.02 else "Wilting"
@@ -323,6 +335,8 @@ class PlantWidget(QWidget):
             if self.pos() != self._drag_origin:  # a plain click must not pin the position
                 self.state.pos = (self.x(), self.y())
                 self.state.save()  # remember the spot right away
+            else:
+                self._show_status(e.globalPosition().toPoint())  # plain click: show time left
 
     # ------------------------------------------------------------- updating --
     def _poll_idle(self):
@@ -622,12 +636,15 @@ class PlantWidget(QWidget):
     # ---------------------------------------------------------- interaction --
     def event(self, e):
         if e.type() == QEvent.Type.ToolTip:  # built fresh on every hover
-            s = self.state
-            QToolTip.showText(e.globalPos(),
-                              f"{s.status}\n{s.progress * 100:.0f}% of {s.period_min:g} min"
-                              f"  ·  idle limit {s.idle_limit_min:g} min", self)
+            self._show_status(e.globalPos())
             return True
         return super().event(e)
+
+    def _show_status(self, pos):
+        s = self.state
+        left = f"{s.time_left_text}\n" if s.time_left_text else ""
+        QToolTip.showText(pos, f"{s.status}\n{left}{s.progress * 100:.0f}% of {s.period_min:g} min"
+                               f"  ·  idle limit {s.idle_limit_min:g} min", self)
 
     def wheelEvent(self, e):
         # Accumulate so smooth-scroll touchpads still give one step per notch (120).
