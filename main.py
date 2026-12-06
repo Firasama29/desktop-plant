@@ -317,7 +317,7 @@ POT_W, POT_H = 80, 46
 SCALE = 0.75
 VIEW_W, VIEW_H = round(WIN_W * SCALE), round(WIN_H * SCALE)   # actual window size in pixels
 C_CUE = QColor(255, 214, 102)     # warm gold: the glow left on the pot after the burst
-CUE_BURSTS = ((0.0, 34), (1.1, 22))   # finish cue: (seconds after the end, particles) per burst
+CUE_BURSTS = ((0.0, 34), (0.8, 22), (1.6, 22), (2.4, 22), (3.2, 22))   # finish cue: (seconds after the end, particles) per burst
 HOP_S, HOP_PX = 0.45, 14              # the plant hops up this many pixels as each burst goes off
 MASK_MARGIN = 14   # slack around the leaves in the input mask
 
@@ -480,7 +480,7 @@ class PlantWidget(QWidget):
             self._update_mask(self._pts, WIN_H - POT_H)
 
     def _tick_cue(self, dt):
-        """Finish cue: the plant pops leaves, petals and pollen (two bursts), hopping as each
+        """Finish cue: the plant pops leaves, petals and pollen (five bursts), hopping as each
         goes off, then keeps a faint glow on the pot until the user notices (hover/click) or
         restarts. The glow is eased so it fades out instead of cutting."""
         pending = self.state.done_pending

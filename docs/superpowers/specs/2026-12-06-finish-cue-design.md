@@ -5,7 +5,7 @@ Make it easy to notice that the growth period has ended, without being noisy.
 
 ## Behaviour
 - Trigger: `PlantState.progress` crosses 1.0 during a run. A plant already full at launch does not animate.
-- Burst: the plant hops ~14 px and pops leaves, petals and pollen from its crown (34 particles, then 22 more at +1.1 s). They fan out upward, slow with drag, flutter down under gravity and fade within ~3 s.
+- Burst: the plant hops ~14 px five times and pops leaves, petals and pollen from its crown each time (34 particles, then 22 more at +0.8, +1.6, +2.4 and +3.2 s). They fan out upward, slow with drag, flutter down under gravity and fade within ~3 s.
 - Marker: a faint gold glow stays on the pot rim until acknowledged.
 - Clearing: the marker clears on the first hover or click of the plant, and on "Restart growth". The plant stays fully bloomed until restarted (unchanged).
 - Not persisted to disk. No sound.
