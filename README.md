@@ -25,6 +25,10 @@ positioning may be limited there.
 The plant is drawn at 75% of its design size so it blocks less of the screen. Change `SCALE` near the top
 of `main.py` (1.0 = original size).
 
+## Finish cue
+When the growth period ends, a soft gold halo pulses three times behind the plant, then a faint glow
+stays on the pot until you hover or click the plant (or restart growth). No sound.
+
 ## Controls
 - Right-click the plant: period +/-5 min, exact period, idle limit, restart, quit.
 - Mouse wheel over the plant: period +/-1 min. Hover, or left-click without dragging, to see how much time is left.

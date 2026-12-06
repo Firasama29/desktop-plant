@@ -27,7 +27,7 @@ if _wayland and os.environ.get("QT_QPA_PLATFORM") != "xcb":
           "Idle detection and window positioning may be limited.", file=sys.stderr)
 
 from PyQt6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QTimer
-from PyQt6.QtGui import (QColor, QGuiApplication, QPainter, QPainterPath, QPen,
+from PyQt6.QtGui import (QColor, QGuiApplication, QPainter, QPainterPath, QPen, QRadialGradient,
                          QPixmap, QRegion, QTransform)
 from PyQt6.QtWidgets import QApplication, QInputDialog, QMenu, QToolTip, QWidget
 
@@ -80,11 +80,13 @@ class PlantState:
         self.progress = 0.0   # 0 = seed, 1 = full bloom
         self.wilt = 0.0       # 0 = healthy, 1 = fully wilted
         self.idle = False
+        self.done_pending = False   # growth just finished and the user hasn't noticed yet (not saved)
         self.pos = None       # (x, y) of the window if the user dragged it, else None
 
     # -- simulation --
     def update(self, dt, idle_seconds):
         """Advance by dt seconds given the current system idle time."""
+        was_growing = self.progress < 1.0
         self.idle = idle_seconds > self.idle_limit_min * 60.0
         if self.idle:
             # Growth is paused; the plant wilts gradually and then stays wilted.
@@ -92,10 +94,17 @@ class PlantState:
         else:
             self.wilt = clamp(self.wilt - dt / RECOVER_SECONDS)
             self.progress = clamp(self.progress + dt / (self.period_min * 60.0))
+            if was_growing and self.progress >= 1.0:
+                self.done_pending = True
 
     def restart(self):
         self.progress = 0.0
         self.wilt = 0.0
+        self.done_pending = False
+
+    def acknowledge(self):
+        """The user has seen that the period ended: stop showing the finish cue."""
+        self.done_pending = False
 
     def set_period(self, minutes):
         self.period_min = max(MIN_PERIOD_MIN, float(minutes))
@@ -209,6 +218,8 @@ WIN_W, WIN_H = 300, 330
 POT_W, POT_H = 80, 46
 SCALE = 0.75
 VIEW_W, VIEW_H = round(WIN_W * SCALE), round(WIN_H * SCALE)   # actual window size in pixels
+CUE_PULSE_S, CUE_PULSES = 4.0, 3   # finish cue: halo pulses CUE_PULSES times over CUE_PULSE_S
+C_CUE = QColor(255, 214, 102)     # warm gold
 MASK_MARGIN = 14   # slack around the leaves in the input mask
 
 # One entry per leaf, drawn back to front:
@@ -275,6 +286,8 @@ class PlantWidget(QWidget):
         self._mask_rect = QRect()
         self._pts = None
         self._last = time.monotonic()
+        self._cue_on, self._cue_t = False, 0.0   # finish cue running / seconds since it started
+        self._halo = self._marker = 0.0          # eased 0..1 strengths of the pulse and the pot glow
 
         # Frameless, transparent, always on top, never steals focus. Deliberately NOT a
         # Qt.Tool window: tool windows are skip-taskbar, so the dock would not see the
@@ -320,8 +333,13 @@ class PlantWidget(QWidget):
         e.accept()
 
     # ------------------------------------------------------------- dragging --
+    def enterEvent(self, e):
+        self.state.acknowledge()
+        super().enterEvent(e)
+
     def mousePressEvent(self, e):
         if e.button() == Qt.MouseButton.LeftButton:
+            self.state.acknowledge()
             self._drag_offset = e.globalPosition().toPoint() - self.pos()
             self._drag_origin = self.pos()
             self.setCursor(Qt.CursorShape.ClosedHandCursor)
@@ -354,9 +372,27 @@ class PlantWidget(QWidget):
         self.state.update(dt, self.idle_s)
         # Wilted plants sway slower; phase is integrated so the change is seamless.
         self.phase += dt * lerp(1.3, 0.5, self._wilt_eased())
+        self._tick_cue(dt)
         self.update()
         if self._pts:
             self._update_mask(self._pts, WIN_H - POT_H)
+
+    def _tick_cue(self, dt):
+        """Advance the finish cue: a few soft halo pulses, then a faint glow on the pot until
+        the user notices (hover/click) or restarts. Strengths are eased so they fade out."""
+        pending = self.state.done_pending
+        if pending and not self._cue_on:
+            self._cue_t = 0.0
+        self._cue_on = pending
+        halo = marker = 0.0
+        if pending:
+            self._cue_t += dt
+            marker = 1.0
+            if self._cue_t < CUE_PULSE_S:
+                halo = 0.5 - 0.5 * math.cos(2 * math.pi * CUE_PULSES * self._cue_t / CUE_PULSE_S)
+        k = min(1.0, dt * 8)
+        self._halo += (halo - self._halo) * k
+        self._marker += (marker - self._marker) * k
 
     def _wilt_eased(self):
         return smooth(self.state.wilt, 0.0, 1.0)
@@ -606,10 +642,32 @@ class PlantWidget(QWidget):
             p.setBrush(seed)
             p.drawEllipse(QPointF(cx, soil_y - 3), 5, 3.5)
 
+        if self._halo > 0.01:   # behind the leaves
+            r = 100 + 30 * self._halo
+            glow = QRadialGradient(QPointF(cx, WIN_H - 150), r)
+            for stop, a in ((0.0, 0.40), (0.6, 0.18), (1.0, 0.0)):
+                c = QColor(C_CUE)
+                c.setAlphaF(a * self._halo)
+                glow.setColorAt(stop, c)
+            p.setBrush(glow)
+            p.drawEllipse(QPointF(cx, WIN_H - 150), r, r)
+
         pts = [QPointF(cx, soil_y)]
         for i, spec in enumerate(LEAVES):
             pts += self._draw_leaf(p, QPointF(cx + spec[4] * 0.08, soil_y), spec, g, w, i)
         self._draw_pot(p, cx, pot_top)
+        if self._marker > 0.01:   # faint glow on the pot rim
+            p.save()
+            p.translate(cx, pot_top + 6)
+            p.scale(1.0, 0.4)
+            glow = QRadialGradient(QPointF(0, 0), 62)
+            for stop, a in ((0.0, 0.50), (1.0, 0.0)):
+                c = QColor(C_CUE)
+                c.setAlphaF(a * self._marker)
+                glow.setColorAt(stop, c)
+            p.setBrush(glow)
+            p.drawEllipse(QPointF(0, 0), 62, 62)
+            p.restore()
         p.end()
         self._pts = pts  # used by the tick to keep the input mask in sync
 
@@ -629,6 +687,8 @@ class PlantWidget(QWidget):
         # `need` is in design units; the window is SCALE times that size.
         need = QRectF(need.x() * SCALE, need.y() * SCALE, need.width() * SCALE,
                       need.height() * SCALE).toAlignedRect().intersected(self.rect())
+        if self._halo > 0.01:   # setMask also clips painting: let the halo show in full
+            need = self.rect()
         cur = self._mask_rect
         slack = 40
         if (not cur.contains(need)) or cur.width() > need.width() + slack \
