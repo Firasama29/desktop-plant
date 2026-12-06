@@ -105,7 +105,7 @@ class PlantState:
         """Time until full bloom, e.g. '12 min 30 s left' ('' once fully grown)."""
         if self.progress >= 1.0:
             return ""
-        secs = math.ceil(round((1.0 - self.progress) * self.period_min * 60.0, 3))
+        secs = max(1, math.ceil(round((1.0 - self.progress) * self.period_min * 60.0, 3)))
         h, rem = divmod(secs, 3600)
         m, sec = divmod(rem, 60)
         text = " ".join(part for part in (f"{h} h" if h else "", f"{m} min" if m else "",
@@ -645,9 +645,7 @@ class PlantWidget(QWidget):
 
     def _show_status(self, pos):
         s = self.state
-        left = f"{s.time_left_text}\n" if s.time_left_text else ""
-        QToolTip.showText(pos, f"{s.status}\n{left}{s.progress * 100:.0f}% of {s.period_min:g} min"
-                               f"  ·  idle limit {s.idle_limit_min:g} min", self)
+        QToolTip.showText(pos, s.time_left_text or s.status, self)   # just the time left
 
     def wheelEvent(self, e):
         # Accumulate so smooth-scroll touchpads still give one step per notch (120).
