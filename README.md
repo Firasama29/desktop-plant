@@ -26,8 +26,9 @@ The plant is drawn at 75% of its design size so it blocks less of the screen. Ch
 of `main.py` (1.0 = original size).
 
 ## Finish cue
-When the growth period ends, a soft gold halo pulses three times behind the plant, then a faint glow
-stays on the pot until you hover or click the plant (or restart growth). No sound.
+When the growth period ends, the plant hops and pops a burst of leaves, petals and pollen that flutter
+down (a second, smaller burst follows about a second later). A faint glow then stays on the pot until
+you hover or click the plant (or restart growth). No sound.
 
 ## Controls
 - Right-click the plant: period +/-5 min, exact period, idle limit, restart, quit.

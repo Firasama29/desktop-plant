@@ -210,6 +210,104 @@ class IdleMonitor:
         return 0.0
 
 
+# ============================================================ ConfettiBurst ==
+LEAF_GREENS = (QColor(46, 139, 87), QColor(60, 160, 98), QColor(32, 112, 70), QColor(110, 190, 110))
+PETALS = (QColor(255, 182, 193), QColor(255, 140, 170), QColor(255, 236, 180), QColor(255, 255, 255))
+POLLEN = QColor(255, 214, 102)
+
+
+class ConfettiBurst(QWidget):
+    """Leaves, petals and pollen that pop out of the plant's crown and flutter down.
+
+    A separate transparent, click-through window (the plant's own window is too small to
+    hold a burst), centred on the crown. It closes itself once everything has faded.
+    """
+    W, H = 640, 520
+    ORIGIN = QPointF(W / 2, 330)   # where the particles start, in this window's pixels
+    GRAVITY = 650.0
+    DT = 1 / 60
+
+    def __init__(self, crown_global):
+        super().__init__()
+        self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool |
+                            Qt.WindowType.WindowStaysOnTopHint |
+                            Qt.WindowType.WindowTransparentForInput |
+                            Qt.WindowType.WindowDoesNotAcceptFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setFixedSize(self.W, self.H)
+        self.move(int(crown_global.x() - self.ORIGIN.x()), int(crown_global.y() - self.ORIGIN.y()))
+        self.particles = []
+        self._last = time.monotonic()
+        self._timer = QTimer(self, timeout=self._step, interval=int(1000 * self.DT))
+
+    def burst(self, n):
+        """Throw n particles up and out in a wide fan."""
+        for _ in range(n):
+            ang = math.radians(random.uniform(-150, -30))   # upward fan (screen y points down)
+            speed = random.uniform(320, 640)
+            kind = random.choices(("leaf", "petal", "pollen"), (4, 3, 3))[0]
+            colour = (random.choice(LEAF_GREENS) if kind == "leaf" else
+                      random.choice(PETALS) if kind == "petal" else POLLEN)
+            self.particles.append({
+                "x": self.ORIGIN.x() + random.uniform(-25, 25), "y": self.ORIGIN.y(),
+                "vx": math.cos(ang) * speed, "vy": math.sin(ang) * speed,
+                "rot": random.uniform(0, 360), "spin": random.uniform(-300, 300),
+                "size": random.uniform(8, 15) if kind != "pollen" else random.uniform(3, 6),
+                "kind": kind, "colour": colour, "age": 0.0, "life": random.uniform(2.0, 2.9),
+                "flutter": random.uniform(0, 6.28)})
+        if not self._timer.isActive():
+            self._last = time.monotonic()
+            self._timer.start()
+            self.show()
+
+    def _step(self):
+        now = time.monotonic()
+        dt = min(now - self._last, 0.1)
+        self._last = now
+        for q in self.particles:
+            q["age"] += dt
+            q["vy"] += self.GRAVITY * dt
+            q["vx"] *= max(0.0, 1.0 - 1.6 * dt)   # air drag: the burst slows into a flutter
+            q["vy"] *= max(0.0, 1.0 - 0.9 * dt)
+            q["flutter"] += dt * 5
+            q["x"] += (q["vx"] + math.sin(q["flutter"]) * 40) * dt
+            q["y"] += q["vy"] * dt
+            q["rot"] += q["spin"] * dt
+        self.particles = [q for q in self.particles if q["age"] < q["life"]]
+        self.update()
+
+    def done(self):
+        return not self.particles
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        for q in self.particles:
+            fade = clamp((q["life"] - q["age"]) / 0.7)   # fade over the last 0.7 s
+            c = QColor(q["colour"])
+            c.setAlphaF(fade)
+            p.save()
+            p.translate(q["x"], q["y"])
+            p.rotate(q["rot"])
+            sz = q["size"]
+            p.setBrush(c)
+            if q["kind"] == "leaf":
+                p.drawEllipse(QRectF(-sz, -sz * 0.5, sz * 2, sz))
+                p.setPen(QPen(QColor(255, 255, 255, int(110 * fade)), 1))
+                p.drawLine(QPointF(-sz, 0), QPointF(sz, 0))   # midrib
+                p.setPen(Qt.PenStyle.NoPen)
+            elif q["kind"] == "petal":
+                p.drawEllipse(QRectF(-sz * 0.6, -sz, sz * 1.2, sz * 2))
+            else:   # pollen sparkle: twinkles
+                tw = 0.6 + 0.4 * math.sin(q["flutter"] * 3)
+                p.drawEllipse(QPointF(0, 0), sz * tw, sz * tw)
+            p.restore()
+        p.end()
+
+
 # ============================================================== PlantWidget ==
 # Window / drawing geometry (pixels)
 # The plant is drawn on a fixed 300x330 canvas and scaled to SCALE when painted, so shrinking it
@@ -218,8 +316,9 @@ WIN_W, WIN_H = 300, 330
 POT_W, POT_H = 80, 46
 SCALE = 0.75
 VIEW_W, VIEW_H = round(WIN_W * SCALE), round(WIN_H * SCALE)   # actual window size in pixels
-CUE_PULSE_S, CUE_PULSES = 4.0, 3   # finish cue: halo pulses CUE_PULSES times over CUE_PULSE_S
-C_CUE = QColor(255, 214, 102)     # warm gold
+C_CUE = QColor(255, 214, 102)     # warm gold: the glow left on the pot after the burst
+CUE_BURSTS = ((0.0, 34), (1.1, 22))   # finish cue: (seconds after the end, particles) per burst
+HOP_S, HOP_PX = 0.45, 14              # the plant hops up this many pixels as each burst goes off
 MASK_MARGIN = 14   # slack around the leaves in the input mask
 
 # One entry per leaf, drawn back to front:
@@ -287,7 +386,10 @@ class PlantWidget(QWidget):
         self._pts = None
         self._last = time.monotonic()
         self._cue_on, self._cue_t = False, 0.0   # finish cue running / seconds since it started
-        self._halo = self._marker = 0.0          # eased 0..1 strengths of the pulse and the pot glow
+        self._bursts_fired = 0                   # how many of CUE_BURSTS have gone off
+        self._marker = 0.0                       # eased 0..1 strength of the glow on the pot
+        self._hop = 0.0                          # current upward hop in pixels
+        self._confetti = None
 
         # Frameless, transparent, always on top, never steals focus. Deliberately NOT a
         # Qt.Tool window: tool windows are skip-taskbar, so the dock would not see the
@@ -378,21 +480,37 @@ class PlantWidget(QWidget):
             self._update_mask(self._pts, WIN_H - POT_H)
 
     def _tick_cue(self, dt):
-        """Advance the finish cue: a few soft halo pulses, then a faint glow on the pot until
-        the user notices (hover/click) or restarts. Strengths are eased so they fade out."""
+        """Finish cue: the plant pops leaves, petals and pollen (two bursts), hopping as each
+        goes off, then keeps a faint glow on the pot until the user notices (hover/click) or
+        restarts. The glow is eased so it fades out instead of cutting."""
         pending = self.state.done_pending
         if pending and not self._cue_on:
-            self._cue_t = 0.0
+            self._cue_t, self._bursts_fired = 0.0, 0
         self._cue_on = pending
-        halo = marker = 0.0
+        hop = 0.0
         if pending:
             self._cue_t += dt
-            marker = 1.0
-            if self._cue_t < CUE_PULSE_S:
-                halo = 0.5 - 0.5 * math.cos(2 * math.pi * CUE_PULSES * self._cue_t / CUE_PULSE_S)
-        k = min(1.0, dt * 8)
-        self._halo += (halo - self._halo) * k
-        self._marker += (marker - self._marker) * k
+            while (self._bursts_fired < len(CUE_BURSTS)
+                   and self._cue_t >= CUE_BURSTS[self._bursts_fired][0]):
+                self._fire_burst(CUE_BURSTS[self._bursts_fired][1])
+                self._bursts_fired += 1
+            for at, _n in CUE_BURSTS:
+                since = self._cue_t - at
+                if 0.0 <= since < HOP_S:
+                    hop = max(hop, HOP_PX * math.sin(math.pi * since / HOP_S))
+        self._hop = hop
+        self._marker += ((1.0 if pending else 0.0) - self._marker) * min(1.0, dt * 8)
+        if (self._confetti is not None and self._confetti.done()
+                and (not pending or self._bursts_fired >= len(CUE_BURSTS))):
+            self._confetti.close()
+            self._confetti.deleteLater()
+            self._confetti = None
+
+    def _fire_burst(self, n):
+        if self._confetti is None:
+            crown = self.mapToGlobal(QPoint(VIEW_W // 2, int(VIEW_H * 0.42)))
+            self._confetti = ConfettiBurst(crown)
+        self._confetti.burst(n)
 
     def _wilt_eased(self):
         return smooth(self.state.wilt, 0.0, 1.0)
@@ -629,6 +747,7 @@ class PlantWidget(QWidget):
 
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.translate(0, -self._hop)   # the finish-cue hop (screen pixels)
         p.scale(SCALE, SCALE)   # everything below is in the 300x330 design units
 
         # Soil mound, then a seed that sinks out of sight as the sprout appears.
@@ -641,16 +760,6 @@ class PlantWidget(QWidget):
             seed.setAlphaF(seed_a)
             p.setBrush(seed)
             p.drawEllipse(QPointF(cx, soil_y - 3), 5, 3.5)
-
-        if self._halo > 0.01:   # behind the leaves
-            r = 100 + 30 * self._halo
-            glow = QRadialGradient(QPointF(cx, WIN_H - 150), r)
-            for stop, a in ((0.0, 0.40), (0.6, 0.18), (1.0, 0.0)):
-                c = QColor(C_CUE)
-                c.setAlphaF(a * self._halo)
-                glow.setColorAt(stop, c)
-            p.setBrush(glow)
-            p.drawEllipse(QPointF(cx, WIN_H - 150), r, r)
 
         pts = [QPointF(cx, soil_y)]
         for i, spec in enumerate(LEAVES):
@@ -687,8 +796,7 @@ class PlantWidget(QWidget):
         # `need` is in design units; the window is SCALE times that size.
         need = QRectF(need.x() * SCALE, need.y() * SCALE, need.width() * SCALE,
                       need.height() * SCALE).toAlignedRect().intersected(self.rect())
-        if self._halo > 0.01:   # setMask also clips painting: let the halo show in full
-            need = self.rect()
+        need = need.adjusted(0, -HOP_PX, 0, 0).intersected(self.rect())   # room for the hop
         cur = self._mask_rect
         slack = 40
         if (not cur.contains(need)) or cur.width() > need.width() + slack \
