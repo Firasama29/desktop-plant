@@ -21,6 +21,10 @@ growth, wilts after 6 s idle, throwaway config.
 On Wayland it forces `QT_QPA_PLATFORM=xcb` (XWayland) and prints a warning; idle detection and
 positioning may be limited there.
 
+## Size
+The plant is drawn at 75% of its design size so it blocks less of the screen. Change `SCALE` near the top
+of `main.py` (1.0 = original size).
+
 ## Controls
 - Right-click the plant: period +/-5 min, exact period, idle limit, restart, quit.
 - Mouse wheel over the plant: period +/-1 min. Hover for status.

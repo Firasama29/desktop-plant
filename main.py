@@ -191,8 +191,12 @@ class IdleMonitor:
 
 # ============================================================== PlantWidget ==
 # Window / drawing geometry (pixels)
+# The plant is drawn on a fixed 300x330 canvas and scaled to SCALE when painted, so shrinking it
+# (to block less of the screen) is a one-number change. 1.0 = original size.
 WIN_W, WIN_H = 300, 330
 POT_W, POT_H = 80, 46
+SCALE = 0.75
+VIEW_W, VIEW_H = round(WIN_W * SCALE), round(WIN_H * SCALE)   # actual window size in pixels
 MASK_MARGIN = 14   # slack around the leaves in the input mask
 
 # One entry per leaf, drawn back to front:
@@ -269,7 +273,7 @@ class PlantWidget(QWidget):
                             Qt.WindowType.WindowDoesNotAcceptFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
-        self.setFixedSize(WIN_W, WIN_H)
+        self.setFixedSize(VIEW_W, VIEW_H)
         self.setMouseTracking(True)
         self.setCursor(Qt.CursorShape.OpenHandCursor)
         self._drag_offset = None
@@ -288,12 +292,12 @@ class PlantWidget(QWidget):
         of the usable area (so it sits above the dock/panel)."""
         if self.state.pos:
             x, y = self.state.pos
-            pot_centre = QPoint(x + WIN_W // 2, y + WIN_H - POT_H // 2)
+            pot_centre = QPoint(x + VIEW_W // 2, y + VIEW_H - round(POT_H * SCALE) // 2)
             if any(s.geometry().contains(pot_centre) for s in QGuiApplication.screens()):
                 self.move(x, y)
                 return
         geo = QGuiApplication.primaryScreen().availableGeometry()
-        self.move(geo.center().x() - WIN_W // 2, geo.bottom() - WIN_H + 1)
+        self.move(geo.center().x() - VIEW_W // 2, geo.bottom() - VIEW_H + 1)
 
     def closeEvent(self, e):
         """The dock's Quit (and Alt+F4) close the window; closing the only window quits."""
@@ -451,7 +455,7 @@ class PlantWidget(QWidget):
         if hit:
             return hit
         sz, wfq, spq, wq = key[0], key[1] / 50, key[2] / 20, key[3] / 40
-        dpr = self.devicePixelRatioF()
+        dpr = self.devicePixelRatioF() * SCALE   # leaf bitmaps are made at on-screen resolution
         ox, oy = 0.3 * sz + 3, 0.86 * sz * wfq + 3        # where the leaf notch sits in the bitmap
         pm = QPixmap(int((1.35 * sz + 6) * dpr) + 1, int((1.72 * sz * wfq + 6) * dpr) + 1)
         pm.setDevicePixelRatio(dpr)
@@ -572,6 +576,7 @@ class PlantWidget(QWidget):
 
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.scale(SCALE, SCALE)   # everything below is in the 300x330 design units
 
         # Soil mound, then a seed that sinks out of sight as the sprout appears.
         p.setPen(Qt.PenStyle.NoPen)
@@ -604,7 +609,9 @@ class PlantWidget(QWidget):
                      int(max(xs) - min(xs) + 2 * MASK_MARGIN),
                      int(WIN_H - (min(ys) - MASK_MARGIN)))
         need = need.united(QRect(int(WIN_W / 2 - POT_W / 2), int(pot_top), POT_W, POT_H))
-        need = need.intersected(self.rect())
+        # `need` is in design units; the window is SCALE times that size.
+        need = QRectF(need.x() * SCALE, need.y() * SCALE, need.width() * SCALE,
+                      need.height() * SCALE).toAlignedRect().intersected(self.rect())
         cur = self._mask_rect
         slack = 40
         if (not cur.contains(need)) or cur.width() > need.width() + slack \
