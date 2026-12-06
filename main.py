@@ -285,6 +285,9 @@ class PlantWidget(QWidget):
                             Qt.WindowType.WindowDoesNotAcceptFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        # The plant never takes focus, so it is never the active window; without this Qt
+        # suppresses its hover tooltip.
+        self.setAttribute(Qt.WidgetAttribute.WA_AlwaysShowToolTips)
         self.setFixedSize(VIEW_W, VIEW_H)
         self.setMouseTracking(True)
         self.setCursor(Qt.CursorShape.OpenHandCursor)
