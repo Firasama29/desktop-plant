@@ -27,8 +27,8 @@ if _wayland and os.environ.get("QT_QPA_PLATFORM") != "xcb":
           "Idle detection and window positioning may be limited.", file=sys.stderr)
 
 from PyQt6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QTimer
-from PyQt6.QtGui import (QColor, QGuiApplication, QPainter, QPainterPath, QPen, QRadialGradient,
-                         QPixmap, QRegion, QTransform)
+from PyQt6.QtGui import (QColor, QFont, QGuiApplication, QPainter, QPainterPath, QPen,
+                         QRadialGradient, QPixmap, QRegion, QTransform)
 from PyQt6.QtWidgets import QApplication, QInputDialog, QMenu, QToolTip, QWidget
 
 CONFIG_PATH = Path.home() / ".config" / "desktop-plant" / "config.json"
@@ -80,6 +80,7 @@ class PlantState:
         self.progress = 0.0   # 0 = seed, 1 = full bloom
         self.wilt = 0.0       # 0 = healthy, 1 = fully wilted
         self.idle = False
+        self.show_timer = True   # draw the countdown next to the plant
         self.done_pending = False   # growth just finished and the user hasn't noticed yet (not saved)
         self.pos = None       # (x, y) of the window if the user dragged it, else None
 
@@ -109,12 +110,24 @@ class PlantState:
     def set_period(self, minutes):
         self.period_min = max(MIN_PERIOD_MIN, float(minutes))
 
+    def _secs_left(self):
+        return max(1, math.ceil(round((1.0 - self.progress) * self.period_min * 60.0, 3)))
+
+    @property
+    def time_left_clock(self):
+        """Time until full bloom as a clock, e.g. '12:30' or '1:05:00' ('00:00' once fully grown)."""
+        if self.progress >= 1.0:
+            return "00:00"
+        h, rem = divmod(self._secs_left(), 3600)
+        m, sec = divmod(rem, 60)
+        return f"{h}:{m:02d}:{sec:02d}" if h else f"{m:02d}:{sec:02d}"
+
     @property
     def time_left_text(self):
         """Time until full bloom, e.g. '12 min 30 s left' ('' once fully grown)."""
         if self.progress >= 1.0:
             return ""
-        secs = max(1, math.ceil(round((1.0 - self.progress) * self.period_min * 60.0, 3)))
+        secs = self._secs_left()
         h, rem = divmod(secs, 3600)
         m, sec = divmod(rem, 60)
         text = " ".join(part for part in (f"{h} h" if h else "", f"{m} min" if m else "",
@@ -132,7 +145,7 @@ class PlantState:
     # -- persistence (only fractions/settings: closed time never counts) --
     def to_dict(self):
         return {"period_min": self.period_min, "idle_limit_min": self.idle_limit_min,
-                "progress": self.progress, "wilt": self.wilt,
+                "progress": self.progress, "wilt": self.wilt, "show_timer": self.show_timer,
                 "pos": list(self.pos) if self.pos else None}
 
     def load(self):
@@ -142,6 +155,7 @@ class PlantState:
             self.idle_limit_min = max(0.1, float(data.get("idle_limit_min", self.idle_limit_min)))
             self.progress = clamp(float(data.get("progress", 0.0)))
             self.wilt = clamp(float(data.get("wilt", 0.0)))
+            self.show_timer = bool(data.get("show_timer", True))
             pos = data.get("pos")
             self.pos = (int(pos[0]), int(pos[1])) if pos else None
         except FileNotFoundError:
@@ -315,7 +329,9 @@ class ConfettiBurst(QWidget):
 WIN_W, WIN_H = 300, 330
 POT_W, POT_H = 80, 46
 SCALE = 0.75
-VIEW_W, VIEW_H = round(WIN_W * SCALE), round(WIN_H * SCALE)   # actual window size in pixels
+VIEW_W, VIEW_H = round(WIN_W * SCALE), round(WIN_H * SCALE)   # the plant's area in pixels
+TIMER_W = 66                      # extra room right of the plant for the timer (fits '24:00:00')
+TIMER_PX = 11                     # timer font size in pixels (the plant is ~248 px tall)
 C_CUE = QColor(255, 214, 102)     # warm gold: the glow left on the pot after the burst
 CUE_BURSTS = ((0.0, 34), (0.8, 22), (1.6, 22), (2.4, 22), (3.2, 22))   # finish cue: (seconds after the end, particles) per burst
 HOP_S, HOP_PX = 0.45, 14              # the plant hops up this many pixels as each burst goes off
@@ -390,6 +406,9 @@ class PlantWidget(QWidget):
         self._marker = 0.0                       # eased 0..1 strength of the glow on the pot
         self._hop = 0.0                          # current upward hop in pixels
         self._confetti = None
+        self._timer_font = QFont()
+        self._timer_font.setPixelSize(TIMER_PX)
+        self._timer_font.setWeight(QFont.Weight.DemiBold)
 
         # Frameless, transparent, always on top, never steals focus. Deliberately NOT a
         # Qt.Tool window: tool windows are skip-taskbar, so the dock would not see the
@@ -403,7 +422,7 @@ class PlantWidget(QWidget):
         # The plant never takes focus, so it is never the active window; without this Qt
         # suppresses its hover tooltip.
         self.setAttribute(Qt.WidgetAttribute.WA_AlwaysShowToolTips)
-        self.setFixedSize(VIEW_W, VIEW_H)
+        self.setFixedSize(VIEW_W + TIMER_W, VIEW_H)   # plant stays at the left; timer room on the right
         self.setMouseTracking(True)
         self.setCursor(Qt.CursorShape.OpenHandCursor)
         self._drag_offset = None
@@ -777,8 +796,30 @@ class PlantWidget(QWidget):
             p.setBrush(glow)
             p.drawEllipse(QPointF(0, 0), 62, 62)
             p.restore()
+        self._draw_timer(p)
         p.end()
         self._pts = pts  # used by the tick to keep the input mask in sync
+
+    @staticmethod
+    def _timer_rect():
+        """Where the countdown is drawn, in window pixels (right of the pot, at pot height)."""
+        return QRectF(VIEW_W // 2 + POT_W * SCALE / 2 + 4, VIEW_H - POT_H * SCALE,
+                      TIMER_W - 6, POT_H * SCALE)
+
+    def _draw_timer(self, p):
+        """Small countdown to the right of the pot: dimmed while idle, hidden when switched off."""
+        if not self.state.show_timer:
+            return
+        text = self.state.time_left_clock
+        p.resetTransform()
+        p.setFont(self._timer_font)
+        box = self._timer_rect()
+        align = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        alpha = 120 if self.state.idle else 235
+        p.setPen(QColor(0, 0, 0, alpha // 2))            # soft shadow keeps it readable on any wallpaper
+        p.drawText(box.translated(1, 1), align, text)
+        p.setPen(QColor(255, 255, 255, alpha))
+        p.drawText(box, align, text)
 
     # ------------------------------------------------------- click-through --
     def _update_mask(self, pts, pot_top):
@@ -797,6 +838,8 @@ class PlantWidget(QWidget):
         need = QRectF(need.x() * SCALE, need.y() * SCALE, need.width() * SCALE,
                       need.height() * SCALE).toAlignedRect().intersected(self.rect())
         need = need.adjusted(0, -HOP_PX, 0, 0).intersected(self.rect())   # room for the hop
+        if self.state.show_timer:   # the mask is also the visible shape: the timer must be inside it
+            need = need.united(self._timer_rect().toAlignedRect()).intersected(self.rect())
         cur = self._mask_rect
         slack = 40
         if (not cur.contains(need)) or cur.width() > need.width() + slack \
@@ -836,10 +879,17 @@ class PlantWidget(QWidget):
         menu.addAction("Set exact period...", self._ask_period)
         menu.addAction("Set idle limit...", self._ask_idle_limit)
         menu.addSeparator()
+        show = menu.addAction("Show timer", self._toggle_timer)
+        show.setCheckable(True)
+        show.setChecked(self.state.show_timer)
         menu.addAction("Restart growth", self.state.restart)
         menu.addSeparator()
         menu.addAction("Quit", QApplication.quit)
         menu.exec(e.globalPos())
+
+    def _toggle_timer(self):
+        self.state.show_timer = not self.state.show_timer
+        self.state.save()
 
     def _ask_period(self):
         v, ok = QInputDialog.getDouble(self, "Growth period", "Minutes until full bloom:",
