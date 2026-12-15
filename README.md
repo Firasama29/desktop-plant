@@ -30,6 +30,12 @@ When the growth period ends, the plant hops five times, popping a burst of leave
 each time that flutter down (about 4 s in total). A faint glow then stays on the pot until
 you hover or click the plant (or restart growth). No sound.
 
+## Timer
+A small countdown (`MM:SS`, or `H:MM:SS` over an hour) sits to the right of the pot, showing the time left
+until full bloom, starting at the full period when growth starts or restarts. It dims while you're idle
+(growth paused) and reads `00:00` once the plant is fully grown.
+Turn it off or on with right-click -> "Show timer" (remembered in the config).
+
 ## Controls
 - Right-click the plant: period +/-5 min, exact period, idle limit, restart, quit.
 - Mouse wheel over the plant: period +/-1 min. Hover, or left-click without dragging, to see how much time is left.
