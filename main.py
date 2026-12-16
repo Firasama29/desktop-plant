@@ -39,7 +39,7 @@ DEFAULT_IDLE_LIMIT_MIN = 5.0  # idle time before the plant starts wilting
 MIN_PERIOD_MIN = 1.0
 WILT_SECONDS = 180.0          # idle -> fully wilted
 RECOVER_SECONDS = 20.0        # active again -> fully recovered
-FPS = 30
+FPS = 20             # the sway is slow, so 20 looks the same as 30 at roughly half the CPU (#3)
 IDLE_POLL_MS = 1500
 SAVE_EVERY_MS = 5000
 MAX_DT = 2.0                  # a longer gap between ticks is a stall/suspend: ignore it
@@ -826,7 +826,7 @@ class PlantWidget(QWidget):
         """Only the plant + pot receive mouse input; everything else is click-through.
 
         The mask is rounded outward and only changed when the plant leaves it (or
-        shrinks well inside it), so we don't hammer the X server at 30 FPS.
+        shrinks well inside it), so we don't hammer the X server every frame.
         """
         xs = [pt.x() for pt in pts]
         ys = [pt.y() for pt in pts]
