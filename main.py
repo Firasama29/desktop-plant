@@ -826,7 +826,7 @@ class PlantWidget(QWidget):
         """Only the plant + pot receive mouse input; everything else is click-through.
 
         The mask is rounded outward and only changed when the plant leaves it (or
-        shrinks well inside it), so we don't hammer the X server at 30 FPS.
+        shrinks well inside it), so we don't hammer the X server every frame.
         """
         xs = [pt.x() for pt in pts]
         ys = [pt.y() for pt in pts]
