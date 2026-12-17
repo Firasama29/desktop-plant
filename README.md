@@ -38,6 +38,9 @@ until full bloom, starting at the full period when growth starts or restarts. It
 - Right-click the plant: start/pause/resume, period +/-5 min, exact period, idle limit, restart, quit.
 - Every launch (including after a reboot) begins as a seed and does **not** grow until you choose
   right-click -> "Start growth". Growth progress is not kept between launches.
+- Start growth and Restart growth play a short planting animation (about 2.5 s): a seed drops into the
+  pot, a small watering can tilts in, waters it and disappears. Growth and the timer start only once the
+  watering is done (until then the timer shows the full period).
 - Pause growth freezes growth and wilting, even while idle; the timer dims and the tooltip says `(paused)`.
   Resume from the same menu item. Restart growth also starts/resumes. Pause is not remembered across launches.
 - Mouse wheel over the plant: period +/-1 min. Hover, or left-click without dragging, to see how much time is left.
