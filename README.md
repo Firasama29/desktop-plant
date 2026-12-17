@@ -47,6 +47,14 @@ until full bloom, starting at the full period when growth starts or restarts. It
 - Hold the left mouse button on the plant and drag to move it anywhere; the position is remembered.
 - Settings (period, idle limit, position) are saved to `~/.config/desktop-plant/config.json`.
 
+## Tests
+
+    .venv/bin/pip install -r requirements-dev.txt
+    .venv/bin/python -m pytest -q
+
+`tests/test_plant_state.py` covers the growth/wilt/pause model, the timer text and config loading/saving
+(no window needed). GitHub Actions (`.github/workflows/ci.yml`) runs the same on every push and PR.
+
 ## App launcher (optional)
 
     ./install-launcher.sh
