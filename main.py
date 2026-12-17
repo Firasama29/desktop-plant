@@ -28,7 +28,7 @@ if _wayland and os.environ.get("QT_QPA_PLATFORM") != "xcb":
 
 from PyQt6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QTimer
 from PyQt6.QtGui import (QColor, QFont, QGuiApplication, QPainter, QPainterPath, QPen,
-                         QRadialGradient, QPixmap, QRegion, QTransform)
+                         QPixmap, QRegion, QTransform)
 from PyQt6.QtWidgets import QApplication, QInputDialog, QMenu, QToolTip, QWidget
 
 CONFIG_PATH = Path.home() / ".config" / "desktop-plant" / "config.json"
@@ -80,13 +80,17 @@ class PlantState:
         self.progress = 0.0   # 0 = seed, 1 = full bloom
         self.wilt = 0.0       # 0 = healthy, 1 = fully wilted
         self.idle = False
-        self.show_timer = True   # draw the countdown next to the plant
+        self.started = False  # every launch begins as a seed that waits for "Start growth" (not saved)
+        self.paused = True    # frozen: no growth, no wilting (not saved; True until started)
         self.done_pending = False   # growth just finished and the user hasn't noticed yet (not saved)
         self.pos = None       # (x, y) of the window if the user dragged it, else None
 
     # -- simulation --
     def update(self, dt, idle_seconds):
         """Advance by dt seconds given the current system idle time."""
+        if self.paused:
+            self.idle = False   # frozen: no growth, no wilting, whatever the idle time
+            return
         was_growing = self.progress < 1.0
         self.idle = idle_seconds > self.idle_limit_min * 60.0
         if self.idle:
@@ -99,6 +103,7 @@ class PlantState:
                 self.done_pending = True
 
     def restart(self):
+        self.started, self.paused = True, False   # a fresh start grows right away
         self.progress = 0.0
         self.wilt = 0.0
         self.done_pending = False
@@ -125,27 +130,30 @@ class PlantState:
     @property
     def time_left_text(self):
         """Time until full bloom, e.g. '12 min 30 s left' ('' once fully grown)."""
-        if self.progress >= 1.0:
+        if self.progress >= 1.0 or not self.started:
             return ""
         secs = self._secs_left()
         h, rem = divmod(secs, 3600)
         m, sec = divmod(rem, 60)
         text = " ".join(part for part in (f"{h} h" if h else "", f"{m} min" if m else "",
                                           f"{sec} s" if sec and not h else "") if part)
-        return f"{text} left" + (" (paused)" if self.idle else "")
+        return f"{text} left" + (" (paused)" if self.idle or self.paused else "")
 
     @property
     def status(self):
+        if not self.started:
+            return "Not started (right-click -> Start growth)"
+        if self.paused:
+            return "Paused"
         if self.idle:
             return "Paused (idle)" if self.wilt < 0.02 else "Wilting"
         if self.wilt > 0.0:
             return "Recovering"
         return "Fully bloomed" if self.progress >= 1.0 else "Growing"
 
-    # -- persistence (only fractions/settings: closed time never counts) --
+    # -- persistence (settings only: growth, wilt and pause never carry over a restart) --
     def to_dict(self):
         return {"period_min": self.period_min, "idle_limit_min": self.idle_limit_min,
-                "progress": self.progress, "wilt": self.wilt, "show_timer": self.show_timer,
                 "pos": list(self.pos) if self.pos else None}
 
     def load(self):
@@ -153,9 +161,6 @@ class PlantState:
             data = json.loads(self.path.read_text())
             self.period_min = max(MIN_PERIOD_MIN, float(data.get("period_min", self.period_min)))
             self.idle_limit_min = max(0.1, float(data.get("idle_limit_min", self.idle_limit_min)))
-            self.progress = clamp(float(data.get("progress", 0.0)))
-            self.wilt = clamp(float(data.get("wilt", 0.0)))
-            self.show_timer = bool(data.get("show_timer", True))
             pos = data.get("pos")
             self.pos = (int(pos[0]), int(pos[1])) if pos else None
         except FileNotFoundError:
@@ -332,7 +337,6 @@ SCALE = 0.75
 VIEW_W, VIEW_H = round(WIN_W * SCALE), round(WIN_H * SCALE)   # the plant's area in pixels
 TIMER_W = 66                      # extra room right of the plant for the timer (fits '24:00:00')
 TIMER_PX = 11                     # timer font size in pixels (the plant is ~248 px tall)
-C_CUE = QColor(255, 214, 102)     # warm gold: the glow left on the pot after the burst
 CUE_BURSTS = ((0.0, 34), (0.8, 22), (1.6, 22), (2.4, 22), (3.2, 22))   # finish cue: (seconds after the end, particles) per burst
 HOP_S, HOP_PX = 0.45, 14              # the plant hops up this many pixels as each burst goes off
 MASK_MARGIN = 14   # slack around the leaves in the input mask
@@ -403,7 +407,6 @@ class PlantWidget(QWidget):
         self._last = time.monotonic()
         self._cue_on, self._cue_t = False, 0.0   # finish cue running / seconds since it started
         self._bursts_fired = 0                   # how many of CUE_BURSTS have gone off
-        self._marker = 0.0                       # eased 0..1 strength of the glow on the pot
         self._hop = 0.0                          # current upward hop in pixels
         self._confetti = None
         self._timer_font = QFont()
@@ -500,8 +503,7 @@ class PlantWidget(QWidget):
 
     def _tick_cue(self, dt):
         """Finish cue: the plant pops leaves, petals and pollen (five bursts), hopping as each
-        goes off, then keeps a faint glow on the pot until the user notices (hover/click) or
-        restarts. The glow is eased so it fades out instead of cutting."""
+        goes off."""
         pending = self.state.done_pending
         if pending and not self._cue_on:
             self._cue_t, self._bursts_fired = 0.0, 0
@@ -518,7 +520,6 @@ class PlantWidget(QWidget):
                 if 0.0 <= since < HOP_S:
                     hop = max(hop, HOP_PX * math.sin(math.pi * since / HOP_S))
         self._hop = hop
-        self._marker += ((1.0 if pending else 0.0) - self._marker) * min(1.0, dt * 8)
         if (self._confetti is not None and self._confetti.done()
                 and (not pending or self._bursts_fired >= len(CUE_BURSTS))):
             self._confetti.close()
@@ -784,18 +785,6 @@ class PlantWidget(QWidget):
         for i, spec in enumerate(LEAVES):
             pts += self._draw_leaf(p, QPointF(cx + spec[4] * 0.08, soil_y), spec, g, w, i)
         self._draw_pot(p, cx, pot_top)
-        if self._marker > 0.01:   # faint glow on the pot rim
-            p.save()
-            p.translate(cx, pot_top + 6)
-            p.scale(1.0, 0.4)
-            glow = QRadialGradient(QPointF(0, 0), 62)
-            for stop, a in ((0.0, 0.50), (1.0, 0.0)):
-                c = QColor(C_CUE)
-                c.setAlphaF(a * self._marker)
-                glow.setColorAt(stop, c)
-            p.setBrush(glow)
-            p.drawEllipse(QPointF(0, 0), 62, 62)
-            p.restore()
         self._draw_timer(p)
         p.end()
         self._pts = pts  # used by the tick to keep the input mask in sync
@@ -807,15 +796,13 @@ class PlantWidget(QWidget):
                       TIMER_W - 6, POT_H * SCALE)
 
     def _draw_timer(self, p):
-        """Small countdown to the right of the pot: dimmed while idle, hidden when switched off."""
-        if not self.state.show_timer:
-            return
+        """Small countdown to the right of the pot: dimmed while idle or paused."""
         text = self.state.time_left_clock
         p.resetTransform()
         p.setFont(self._timer_font)
         box = self._timer_rect()
         align = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
-        alpha = 120 if self.state.idle else 235
+        alpha = 120 if self.state.idle or self.state.paused else 235
         p.setPen(QColor(0, 0, 0, alpha // 2))            # soft shadow keeps it readable on any wallpaper
         p.drawText(box.translated(1, 1), align, text)
         p.setPen(QColor(255, 255, 255, alpha))
@@ -838,8 +825,8 @@ class PlantWidget(QWidget):
         need = QRectF(need.x() * SCALE, need.y() * SCALE, need.width() * SCALE,
                       need.height() * SCALE).toAlignedRect().intersected(self.rect())
         need = need.adjusted(0, -HOP_PX, 0, 0).intersected(self.rect())   # room for the hop
-        if self.state.show_timer:   # the mask is also the visible shape: the timer must be inside it
-            need = need.united(self._timer_rect().toAlignedRect()).intersected(self.rect())
+        # the mask is also the visible shape: the timer must be inside it
+        need = need.united(self._timer_rect().toAlignedRect()).intersected(self.rect())
         cur = self._mask_rect
         slack = 40
         if (not cur.contains(need)) or cur.width() > need.width() + slack \
@@ -879,17 +866,22 @@ class PlantWidget(QWidget):
         menu.addAction("Set exact period...", self._ask_period)
         menu.addAction("Set idle limit...", self._ask_idle_limit)
         menu.addSeparator()
-        show = menu.addAction("Show timer", self._toggle_timer)
-        show.setCheckable(True)
-        show.setChecked(self.state.show_timer)
-        menu.addAction("Restart growth", self.state.restart)
+        if not self.state.started:
+            label = "Start growth"
+        else:
+            label = "Resume growth" if self.state.paused else "Pause growth"
+        menu.addAction(label, self._toggle_pause)
+        if self.state.started:   # nothing to restart before the first Start
+            menu.addAction("Restart growth", self.state.restart)
         menu.addSeparator()
         menu.addAction("Quit", QApplication.quit)
         menu.exec(e.globalPos())
 
-    def _toggle_timer(self):
-        self.state.show_timer = not self.state.show_timer
-        self.state.save()
+    def _toggle_pause(self):
+        if not self.state.started:   # first click after launch: begin growing
+            self.state.started, self.state.paused = True, False
+        else:
+            self.state.paused = not self.state.paused
 
     def _ask_period(self):
         v, ok = QInputDialog.getDouble(self, "Growth period", "Minutes until full bloom:",
@@ -911,6 +903,7 @@ def main():
         sys.argv.remove("--demo")
         state = PlantState(Path(tempfile.gettempdir()) / "desktop-plant-demo.json")
         state.period_min, state.idle_limit_min = 1.0, 0.1
+        state.started, state.paused = True, False   # the demo runs right away
         state.progress = 0.9   # start nearly grown so the leaves show right away
         print("desktop-plant: demo mode (1 min growth, wilts after 6 s idle, real config untouched)")
     else:

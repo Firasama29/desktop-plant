@@ -27,20 +27,22 @@ of `main.py` (1.0 = original size).
 
 ## Finish cue
 When the growth period ends, the plant hops five times, popping a burst of leaves, petals and pollen
-each time that flutter down (about 4 s in total). A faint glow then stays on the pot until
-you hover or click the plant (or restart growth). No sound.
+each time that flutter down (about 4 s in total). No sound.
 
 ## Timer
 A small countdown (`MM:SS`, or `H:MM:SS` over an hour) sits to the right of the pot, showing the time left
 until full bloom, starting at the full period when growth starts or restarts. It dims while you're idle
 (growth paused) and reads `00:00` once the plant is fully grown.
-Turn it off or on with right-click -> "Show timer" (remembered in the config).
 
 ## Controls
-- Right-click the plant: period +/-5 min, exact period, idle limit, restart, quit.
+- Right-click the plant: start/pause/resume, period +/-5 min, exact period, idle limit, restart, quit.
+- Every launch (including after a reboot) begins as a seed and does **not** grow until you choose
+  right-click -> "Start growth". Growth progress is not kept between launches.
+- Pause growth freezes growth and wilting, even while idle; the timer dims and the tooltip says `(paused)`.
+  Resume from the same menu item. Restart growth also starts/resumes. Pause is not remembered across launches.
 - Mouse wheel over the plant: period +/-1 min. Hover, or left-click without dragging, to see how much time is left.
 - Hold the left mouse button on the plant and drag to move it anywhere; the position is remembered.
-- State is saved to `~/.config/desktop-plant/config.json`.
+- Settings (period, idle limit, position) are saved to `~/.config/desktop-plant/config.json`.
 
 ## App launcher (optional)
 
