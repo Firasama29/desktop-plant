@@ -340,6 +340,13 @@ TIMER_PX = 11                     # timer font size in pixels (the plant is ~248
 CUE_BURSTS = ((0.0, 34), (0.8, 22), (1.6, 22), (2.4, 22), (3.2, 22))   # finish cue: (seconds after the end, particles) per burst
 HOP_S, HOP_PX = 0.45, 14              # the plant hops up this many pixels as each burst goes off
 MASK_MARGIN = 14   # slack around the leaves in the input mask
+# Planting animation (Start / Restart): a seed drops into the pot, a small watering can tilts in from the right,
+# pours a few drops onto the soil, then fades away. Purely cosmetic: growth starts immediately.
+PLANT_S = 2.6                     # total length in seconds
+SEED_FALL_S, SEED_DROP_PX = 0.55, 80   # the seed falls this many design pixels in this long
+CAN_IN, POUR_FROM, POUR_TO, CAN_OUT = 0.5, 0.95, 2.0, 2.6   # can: fades in, pours, fades out (s)
+STREAMS, DROPS, DROP_GAP_S, DROP_FALL_S = 5, 7, 0.14, 0.35   # rose sprays STREAMS streams of DROPS drops each
+C_CAN, C_CAN_DARK, C_DROP = QColor(96, 140, 176), QColor(66, 104, 138), QColor(150, 200, 236)
 
 # One entry per leaf, drawn back to front:
 #   (grow_start, grow_end, split_start, split_end, lean_deg, petiole_len, leaf_size, sway_offset)
@@ -408,6 +415,7 @@ class PlantWidget(QWidget):
         self._cue_on, self._cue_t = False, 0.0   # finish cue running / seconds since it started
         self._bursts_fired = 0                   # how many of CUE_BURSTS have gone off
         self._hop = 0.0                          # current upward hop in pixels
+        self._plant_t = None                     # seconds into the planting animation (None = off)
         self._confetti = None
         self._timer_font = QFont()
         self._timer_font.setPixelSize(TIMER_PX)
@@ -497,6 +505,10 @@ class PlantWidget(QWidget):
         # Wilted plants sway slower; phase is integrated so the change is seamless.
         self.phase += dt * lerp(1.3, 0.5, self._wilt_eased())
         self._tick_cue(dt)
+        if self._plant_t is not None:
+            self._plant_t += dt
+            if self._plant_t >= PLANT_S:
+                self._plant_t = None
         self.update()
         if self._pts:
             self._update_mask(self._pts, WIN_H - POT_H)
@@ -760,6 +772,56 @@ class PlantWidget(QWidget):
         p.setBrush(C_POT_RIM)
         p.drawRoundedRect(QRectF(cx - POT_W / 2, top, POT_W, 14), 4, 4)
 
+    def _draw_planting(self, p, cx, soil_y):
+        """Seed drop + watering can + drops (design units; the caller has already scaled)."""
+        t = self._plant_t
+        p.setPen(Qt.PenStyle.NoPen)
+        if t < SEED_FALL_S:
+            k = t / SEED_FALL_S
+            p.setBrush(QColor(120, 80, 40))
+            p.drawEllipse(QPointF(cx, soil_y - 3 - SEED_DROP_PX * (1 - k * k)), 5, 3.5)
+        if t < CAN_IN or t >= CAN_OUT:
+            return
+        vis = smooth(t, CAN_IN, CAN_IN + 0.3) * (1 - smooth(t, CAN_OUT - 0.35, CAN_OUT))
+        tilt = 26 * smooth(t, CAN_IN, POUR_FROM) * (1 - smooth(t, POUR_TO, CAN_OUT - 0.2))
+        # The can comes in from the right (mirrored: spout points left) and is drawn 1.3x.
+        pivot = QPointF(cx + 56 + 30 * (1 - smooth(t, CAN_IN, POUR_FROM)), soil_y - 54)
+        tf = QTransform().translate(pivot.x(), pivot.y()).scale(-1.3, 1.3).rotate(tilt)
+        p.save()
+        p.setOpacity(vis)
+        p.setTransform(tf, True)
+        p.setPen(QPen(C_CAN_DARK, 3))   # drawn back to front: handle, spout + rose, then the body
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawArc(QRectF(-26, -16, 18, 22), 40 * 16, 220 * 16)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(C_CAN_DARK)
+        p.drawPolygon(QPointF(8, -2), QPointF(8, 6), QPointF(31, -10), QPointF(31, -14))
+        # The rose: a flared sprinkler head on the end of the spout (face is ~7 wide each side).
+        p.drawPolygon(QPointF(32.0, -10.3), QPointF(30.0, -13.7), QPointF(33.3, -21.6), QPointF(40.6, -9.7))
+        p.setPen(QPen(C_CAN, 1.5))
+        p.drawLine(QPointF(33.3, -21.6), QPointF(40.6, -9.7))   # lighter rim on the spray face
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(C_CAN)
+        p.drawRoundedRect(QRectF(-16, -12, 30, 24), 5, 5)
+        p.setBrush(C_CAN_DARK)
+        p.drawRect(QRectF(-16, -12, 30, 4))
+        p.restore()
+        # Shower: several streams leave across the rose face and fan out over the soil.
+        p.setBrush(C_DROP)
+        for j in range(STREAMS):
+            off = (j - STREAMS // 2) * 3.0                       # position across the face
+            start = tf.map(QPointF(37.0 + 0.52 * off, -15.6 + 0.855 * off))
+            land_x = cx + (j - STREAMS // 2) * 8
+            for i in range(DROPS):
+                born = POUR_FROM + 0.1 + i * DROP_GAP_S + j * 0.03
+                k = (t - born) / DROP_FALL_S
+                if 0.0 <= k < 1.0 and born < POUR_TO:
+                    p.drawEllipse(QPointF(lerp(start.x(), land_x, k), lerp(start.y(), soil_y - 2, k * k)),
+                                  1.7, 2.5)
+
+    def _play_planting(self):
+        self._plant_t = 0.0
+
     def paintEvent(self, _):
         g, w = self.state.progress, self._wilt_eased()
         cx, pot_top = WIN_W / 2, WIN_H - POT_H
@@ -775,6 +837,8 @@ class PlantWidget(QWidget):
         p.setBrush(C_SOIL)
         p.drawEllipse(QPointF(cx, soil_y), POT_W / 2 - 8, 9)
         seed_a = 1.0 - smooth(g, 0.04, 0.16)
+        if self._plant_t is not None and self._plant_t < SEED_FALL_S:
+            seed_a = 0.0   # the animated seed is still on its way down
         if seed_a > 0:
             seed = QColor(120, 80, 40)
             seed.setAlphaF(seed_a)
@@ -785,6 +849,8 @@ class PlantWidget(QWidget):
         for i, spec in enumerate(LEAVES):
             pts += self._draw_leaf(p, QPointF(cx + spec[4] * 0.08, soil_y), spec, g, w, i)
         self._draw_pot(p, cx, pot_top)
+        if self._plant_t is not None:
+            self._draw_planting(p, cx, soil_y)
         self._draw_timer(p)
         p.end()
         self._pts = pts  # used by the tick to keep the input mask in sync
@@ -827,6 +893,10 @@ class PlantWidget(QWidget):
         need = need.adjusted(0, -HOP_PX, 0, 0).intersected(self.rect())   # room for the hop
         # the mask is also the visible shape: the timer must be inside it
         need = need.united(self._timer_rect().toAlignedRect()).intersected(self.rect())
+        if self._plant_t is not None:   # room for the falling seed and the watering can
+            cx = WIN_W / 2
+            area = QRectF((cx - 20) * SCALE, (pot_top - 105) * SCALE, 140 * SCALE, 105 * SCALE)
+            need = need.united(area.toAlignedRect()).intersected(self.rect())
         cur = self._mask_rect
         slack = 40
         if (not cur.contains(need)) or cur.width() > need.width() + slack \
@@ -872,7 +942,7 @@ class PlantWidget(QWidget):
             label = "Resume growth" if self.state.paused else "Pause growth"
         menu.addAction(label, self._toggle_pause)
         if self.state.started:   # nothing to restart before the first Start
-            menu.addAction("Restart growth", self.state.restart)
+            menu.addAction("Restart growth", self._restart)
         menu.addSeparator()
         menu.addAction("Quit", QApplication.quit)
         menu.exec(e.globalPos())
@@ -880,8 +950,13 @@ class PlantWidget(QWidget):
     def _toggle_pause(self):
         if not self.state.started:   # first click after launch: begin growing
             self.state.started, self.state.paused = True, False
+            self._play_planting()
         else:
             self.state.paused = not self.state.paused
+
+    def _restart(self):
+        self.state.restart()
+        self._play_planting()
 
     def _ask_period(self):
         v, ok = QInputDialog.getDouble(self, "Growth period", "Minutes until full bloom:",
