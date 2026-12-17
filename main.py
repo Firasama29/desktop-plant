@@ -341,7 +341,7 @@ CUE_BURSTS = ((0.0, 34), (0.8, 22), (1.6, 22), (2.4, 22), (3.2, 22))   # finish 
 HOP_S, HOP_PX = 0.45, 14              # the plant hops up this many pixels as each burst goes off
 MASK_MARGIN = 14   # slack around the leaves in the input mask
 # Planting animation (Start / Restart): a seed drops into the pot, a small watering can tilts in from the right,
-# pours a few drops onto the soil, then fades away. Purely cosmetic: growth starts immediately.
+# sprays drops onto the soil, then fades away. Growth and the timer start once it has finished.
 PLANT_S = 2.6                     # total length in seconds
 SEED_FALL_S, SEED_DROP_PX = 0.55, 80   # the seed falls this many design pixels in this long
 CAN_IN, POUR_FROM, POUR_TO, CAN_OUT = 0.5, 0.95, 2.0, 2.6   # can: fades in, pours, fades out (s)
@@ -501,7 +501,8 @@ class PlantWidget(QWidget):
         self._last = now
         if dt > MAX_DT:  # suspend / stall: that time counts for nothing
             dt = 0.0
-        self.state.update(dt, self.idle_s)
+        if self._plant_t is None:   # growth and the timer wait until the watering has finished
+            self.state.update(dt, self.idle_s)
         # Wilted plants sway slower; phase is integrated so the change is seamless.
         self.phase += dt * lerp(1.3, 0.5, self._wilt_eased())
         self._tick_cue(dt)
