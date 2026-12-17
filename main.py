@@ -165,7 +165,7 @@ class PlantState:
             self.pos = (int(pos[0]), int(pos[1])) if pos else None
         except FileNotFoundError:
             pass
-        except (ValueError, TypeError, IndexError, KeyError, OSError) as e:
+        except (ValueError, TypeError, IndexError, KeyError, AttributeError, OSError) as e:
             print(f"desktop-plant: ignoring unreadable config ({e})", file=sys.stderr)
 
     def save(self):
