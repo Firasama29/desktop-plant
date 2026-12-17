@@ -80,6 +80,7 @@ class PlantState:
         self.progress = 0.0   # 0 = seed, 1 = full bloom
         self.wilt = 0.0       # 0 = healthy, 1 = fully wilted
         self.idle = False
+        self.paused = False   # user pressed Pause: progress and wilt are frozen
         self.show_timer = True   # draw the countdown next to the plant
         self.done_pending = False   # growth just finished and the user hasn't noticed yet (not saved)
         self.pos = None       # (x, y) of the window if the user dragged it, else None
@@ -87,6 +88,9 @@ class PlantState:
     # -- simulation --
     def update(self, dt, idle_seconds):
         """Advance by dt seconds given the current system idle time."""
+        if self.paused:
+            self.idle = False   # frozen: no growth, no wilting, whatever the idle time
+            return
         was_growing = self.progress < 1.0
         self.idle = idle_seconds > self.idle_limit_min * 60.0
         if self.idle:
@@ -99,6 +103,7 @@ class PlantState:
                 self.done_pending = True
 
     def restart(self):
+        self.paused = False   # a fresh start grows right away
         self.progress = 0.0
         self.wilt = 0.0
         self.done_pending = False
@@ -132,10 +137,12 @@ class PlantState:
         m, sec = divmod(rem, 60)
         text = " ".join(part for part in (f"{h} h" if h else "", f"{m} min" if m else "",
                                           f"{sec} s" if sec and not h else "") if part)
-        return f"{text} left" + (" (paused)" if self.idle else "")
+        return f"{text} left" + (" (paused)" if self.idle or self.paused else "")
 
     @property
     def status(self):
+        if self.paused:
+            return "Paused"
         if self.idle:
             return "Paused (idle)" if self.wilt < 0.02 else "Wilting"
         if self.wilt > 0.0:
@@ -146,6 +153,7 @@ class PlantState:
     def to_dict(self):
         return {"period_min": self.period_min, "idle_limit_min": self.idle_limit_min,
                 "progress": self.progress, "wilt": self.wilt, "show_timer": self.show_timer,
+                "paused": self.paused,
                 "pos": list(self.pos) if self.pos else None}
 
     def load(self):
@@ -156,6 +164,7 @@ class PlantState:
             self.progress = clamp(float(data.get("progress", 0.0)))
             self.wilt = clamp(float(data.get("wilt", 0.0)))
             self.show_timer = bool(data.get("show_timer", True))
+            self.paused = bool(data.get("paused", False))
             pos = data.get("pos")
             self.pos = (int(pos[0]), int(pos[1])) if pos else None
         except FileNotFoundError:
@@ -815,7 +824,7 @@ class PlantWidget(QWidget):
         p.setFont(self._timer_font)
         box = self._timer_rect()
         align = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
-        alpha = 120 if self.state.idle else 235
+        alpha = 120 if self.state.idle or self.state.paused else 235
         p.setPen(QColor(0, 0, 0, alpha // 2))            # soft shadow keeps it readable on any wallpaper
         p.drawText(box.translated(1, 1), align, text)
         p.setPen(QColor(255, 255, 255, alpha))
@@ -882,10 +891,15 @@ class PlantWidget(QWidget):
         show = menu.addAction("Show timer", self._toggle_timer)
         show.setCheckable(True)
         show.setChecked(self.state.show_timer)
+        menu.addAction("Resume growth" if self.state.paused else "Pause growth", self._toggle_pause)
         menu.addAction("Restart growth", self.state.restart)
         menu.addSeparator()
         menu.addAction("Quit", QApplication.quit)
         menu.exec(e.globalPos())
+
+    def _toggle_pause(self):
+        self.state.paused = not self.state.paused
+        self.state.save()
 
     def _toggle_timer(self):
         self.state.show_timer = not self.state.show_timer

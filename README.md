@@ -37,7 +37,8 @@ until full bloom, starting at the full period when growth starts or restarts. It
 Turn it off or on with right-click -> "Show timer" (remembered in the config).
 
 ## Controls
-- Right-click the plant: period +/-5 min, exact period, idle limit, restart, quit.
+- Right-click the plant: period +/-5 min, exact period, idle limit, pause/resume, restart, quit.
+- Pause growth (right-click) freezes growth and wilting, even while idle; the timer dims and the tooltip says `(paused)`. Resume from the same menu item. Restart growth also resumes. The paused state is remembered across restarts.
 - Mouse wheel over the plant: period +/-1 min. Hover, or left-click without dragging, to see how much time is left.
 - Hold the left mouse button on the plant and drag to move it anywhere; the position is remembered.
 - State is saved to `~/.config/desktop-plant/config.json`.
