@@ -60,7 +60,7 @@ def main():
         plant.SCALE = 1.0   # leaf bitmaps at full resolution, whatever size the widget is drawn at
     state = plant.PlantState(os.path.join(out, ".unused.json"))
     widget = plant.PlantWidget(state, plant.IdleMonitor())
-    for t in (widget._tick_timer, widget._idle_timer, widget._save_timer):
+    for t in (widget._tick_timer, widget._idle_timer):
         t.stop()
     master = render_master(widget)
     for size in SIZES:
