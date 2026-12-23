@@ -45,7 +45,6 @@ WILT_SECONDS = 180.0          # idle -> fully wilted
 RECOVER_SECONDS = 20.0        # active again -> fully recovered
 FPS = 20             # the sway is slow, so 20 looks the same as 30 at roughly half the CPU (#3)
 IDLE_POLL_MS = 1500
-SAVE_EVERY_MS = 5000
 MAX_DT = 2.0                  # a longer gap between ticks is a stall/suspend: ignore it
 
 
@@ -457,8 +456,7 @@ class PlantWidget(QWidget):
         self.idle_s = self.monitor.idle_seconds()
         self._tick_timer = QTimer(self, timeout=self._tick, interval=1000 // FPS)
         self._idle_timer = QTimer(self, timeout=self._poll_idle, interval=IDLE_POLL_MS)
-        self._save_timer = QTimer(self, timeout=self.state.save, interval=SAVE_EVERY_MS)
-        for t in (self._tick_timer, self._idle_timer, self._save_timer):
+        for t in (self._tick_timer, self._idle_timer):
             t.start()
 
     def _place_on_screen(self):
@@ -941,6 +939,7 @@ class PlantWidget(QWidget):
 
     def _change_period(self, delta_min, pos=None):
         self.state.set_period(self.state.period_min + delta_min)
+        self.state.save()
         QToolTip.showText(pos or self.mapToGlobal(self.rect().center()),
                           f"Period: {self.state.period_min:g} min", self)
 
@@ -978,12 +977,14 @@ class PlantWidget(QWidget):
                                        self.state.period_min, MIN_PERIOD_MIN, MAX_PERIOD_MIN, 1)
         if ok:
             self.state.set_period(v)
+            self.state.save()
 
     def _ask_idle_limit(self):
         v, ok = QInputDialog.getDouble(self, "Idle limit", "Minutes idle before wilting:",
                                        self.state.idle_limit_min, MIN_IDLE_LIMIT_MIN, MAX_IDLE_LIMIT_MIN, 1)
         if ok:
             self.state.idle_limit_min = v
+            self.state.save()
 
 
 # ==================================================================== main ==
