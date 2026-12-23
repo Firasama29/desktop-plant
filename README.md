@@ -26,8 +26,8 @@ The plant is drawn at 75% of its design size so it blocks less of the screen. Ch
 of `main.py` (1.0 = original size).
 
 ## Finish cue
-When the growth period ends, the plant hops five times, popping a burst of leaves, petals and pollen
-each time that flutter down (about 4 s in total). No sound.
+When the growth period ends, the plant throws a non-stop stream of multicolour paper confetti for
+3.5 s that flutters down, while three small fireworks go off above it (about 6 s in total). No sound.
 
 ## Timer
 A small countdown (`MM:SS`, or `H:MM:SS` over an hour) sits to the right of the pot, showing the time left

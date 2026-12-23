@@ -52,3 +52,15 @@ def test_dialog_saves_only_when_accepted(widget, monkeypatch, method, key):
     monkeypatch.setattr(main.QInputDialog, "getDouble", lambda *a: (42.0, True))
     getattr(widget, method)()
     assert saved(widget)[key] == 42.0
+
+
+def test_finish_cue_fires_fireworks_and_closes_the_overlay(widget):
+    widget.state.done_pending = True
+    widget._tick_cue(10.0)   # long enough for all the confetti and fireworks to be due
+    overlay = widget._confetti
+    assert sum(q["kind"] == "spark" for q in overlay.particles) == 30 * len(main.CUE_FIREWORKS)
+    for q in overlay.particles:
+        q["age"] = q["life"]
+    overlay._step()
+    widget._tick_cue(0.05)
+    assert widget._confetti is None
