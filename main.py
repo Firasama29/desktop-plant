@@ -37,6 +37,10 @@ CONFIG_PATH = Path.home() / ".config" / "desktop-plant" / "config.json"
 DEFAULT_PERIOD_MIN = 25.0     # time from seed to full bloom
 DEFAULT_IDLE_LIMIT_MIN = 5.0  # idle time before the plant starts wilting
 MIN_PERIOD_MIN = 1.0
+MAX_PERIOD_MIN = 1440.0       # same cap as the "Set exact period" dialog (24 h)
+MIN_IDLE_LIMIT_MIN = 0.1
+MAX_IDLE_LIMIT_MIN = 1440.0
+MAX_POS = 100_000              # saved window coordinates are limited to this: Qt rejects huge ints (#26)
 WILT_SECONDS = 180.0          # idle -> fully wilted
 RECOVER_SECONDS = 20.0        # active again -> fully recovered
 FPS = 20             # the sway is slow, so 20 looks the same as 30 at roughly half the CPU (#3)
@@ -53,6 +57,12 @@ def smooth(x, a, b):
     """Smoothstep of x between a and b (0 below a, 1 above b)."""
     t = clamp((x - a) / (b - a))
     return t * t * (3 - 2 * t)
+
+
+def bounded(value, lo, hi, default):
+    """float(value) clamped to lo..hi; `default` if it isn't a finite number (inf/NaN, #26)."""
+    v = float(value)
+    return min(hi, max(lo, v)) if math.isfinite(v) else default
 
 
 def lerp(a, b, t):
@@ -113,7 +123,7 @@ class PlantState:
         self.done_pending = False
 
     def set_period(self, minutes):
-        self.period_min = max(MIN_PERIOD_MIN, float(minutes))
+        self.period_min = bounded(minutes, MIN_PERIOD_MIN, MAX_PERIOD_MIN, self.period_min)
 
     def _secs_left(self):
         return max(1, math.ceil(round((1.0 - self.progress) * self.period_min * 60.0, 3)))
@@ -159,13 +169,17 @@ class PlantState:
     def load(self):
         try:
             data = json.loads(self.path.read_text())
-            self.period_min = max(MIN_PERIOD_MIN, float(data.get("period_min", self.period_min)))
-            self.idle_limit_min = max(0.1, float(data.get("idle_limit_min", self.idle_limit_min)))
+            self.period_min = bounded(data.get("period_min", self.period_min),
+                                      MIN_PERIOD_MIN, MAX_PERIOD_MIN, DEFAULT_PERIOD_MIN)
+            self.idle_limit_min = bounded(data.get("idle_limit_min", self.idle_limit_min),
+                                          MIN_IDLE_LIMIT_MIN, MAX_IDLE_LIMIT_MIN,
+                                          DEFAULT_IDLE_LIMIT_MIN)
             pos = data.get("pos")
-            self.pos = (int(pos[0]), int(pos[1])) if pos else None
+            self.pos = (tuple(int(clamp(int(pos[i]), -MAX_POS, MAX_POS)) for i in (0, 1))
+                        if pos else None)
         except FileNotFoundError:
             pass
-        except (ValueError, TypeError, IndexError, KeyError, AttributeError, OSError) as e:
+        except (ValueError, TypeError, IndexError, KeyError, AttributeError, OverflowError, OSError) as e:
             print(f"desktop-plant: ignoring unreadable config ({e})", file=sys.stderr)
 
     def save(self):
@@ -961,13 +975,13 @@ class PlantWidget(QWidget):
 
     def _ask_period(self):
         v, ok = QInputDialog.getDouble(self, "Growth period", "Minutes until full bloom:",
-                                       self.state.period_min, MIN_PERIOD_MIN, 1440, 1)
+                                       self.state.period_min, MIN_PERIOD_MIN, MAX_PERIOD_MIN, 1)
         if ok:
             self.state.set_period(v)
 
     def _ask_idle_limit(self):
         v, ok = QInputDialog.getDouble(self, "Idle limit", "Minutes idle before wilting:",
-                                       self.state.idle_limit_min, 0.1, 1440, 1)
+                                       self.state.idle_limit_min, MIN_IDLE_LIMIT_MIN, MAX_IDLE_LIMIT_MIN, 1)
         if ok:
             self.state.idle_limit_min = v
 
