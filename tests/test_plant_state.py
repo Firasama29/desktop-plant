@@ -112,6 +112,18 @@ def test_set_period_has_a_floor(state):
     assert state.period_min == 30.0
 
 
+def test_set_period_has_a_ceiling_matching_the_dialog(state):
+    state.set_period(10 ** 9)
+    assert state.period_min == main.MAX_PERIOD_MIN
+
+
+@pytest.mark.parametrize("bad", [float("inf"), float("-inf"), float("nan")])
+def test_set_period_ignores_non_finite_values(state, bad):
+    state.set_period(30)
+    state.set_period(bad)
+    assert state.period_min == 30.0
+
+
 def test_changing_period_keeps_percentage_and_rescales_time_left(running):
     running.progress = 0.5
     assert running.time_left_clock == "05:00"
@@ -199,6 +211,48 @@ def test_loaded_values_are_clamped(state):
     state.path.write_text('{"period_min": 0.1, "idle_limit_min": 0}')
     state.load()
     assert state.period_min == main.MIN_PERIOD_MIN and state.idle_limit_min == 0.1
+
+
+@pytest.mark.parametrize("text", [
+    '{"period_min": 1e999}', '{"period_min": Infinity}', '{"period_min": -Infinity}',
+    '{"period_min": NaN}', '{"period_min": 1e308}',
+])
+def test_non_finite_or_huge_period_never_crashes_the_clock(state, text):
+    """#26: such a value made time_left_clock raise OverflowError on every paint."""
+    state.path.write_text(text)
+    state.load()
+    assert main.MIN_PERIOD_MIN <= state.period_min <= main.MAX_PERIOD_MIN
+    state.started, state.paused = True, False
+    assert state.time_left_clock     # must not raise
+    assert state.time_left_text
+
+
+@pytest.mark.parametrize("text", ['{"idle_limit_min": 1e999}', '{"idle_limit_min": NaN}'])
+def test_non_finite_idle_limit_falls_back_to_default(state, text):
+    state.path.write_text(text)
+    state.load()
+    assert state.idle_limit_min == main.DEFAULT_IDLE_LIMIT_MIN
+
+
+def test_huge_finite_values_are_capped_to_the_dialog_maximum(state):
+    state.path.write_text('{"period_min": 99999, "idle_limit_min": 99999}')
+    state.load()
+    assert state.period_min == main.MAX_PERIOD_MIN
+    assert state.idle_limit_min == main.MAX_IDLE_LIMIT_MIN
+
+
+@pytest.mark.parametrize("text", ['{"period_min": 1' + "0" * 400 + "}", '{"pos": [1e999, 0]}'],
+                         ids=["huge-int-period", "infinite-pos"])
+def test_overflowing_values_are_ignored_not_fatal(state, text):
+    state.path.write_text(text)
+    state.load()
+    assert state.period_min == main.DEFAULT_PERIOD_MIN and state.pos is None
+
+
+def test_huge_finite_position_is_limited_so_qt_accepts_it(state):
+    state.path.write_text('{"pos": [1e10, -1e10]}')
+    state.load()
+    assert state.pos == (main.MAX_POS, -main.MAX_POS)
 
 
 def test_old_config_keys_are_ignored(state):
