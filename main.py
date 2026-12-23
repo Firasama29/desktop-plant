@@ -243,13 +243,13 @@ class IdleMonitor:
 
 
 # ============================================================ ConfettiBurst ==
-LEAF_GREENS = (QColor(46, 139, 87), QColor(60, 160, 98), QColor(32, 112, 70), QColor(110, 190, 110))
-PETALS = (QColor(255, 182, 193), QColor(255, 140, 170), QColor(255, 236, 180), QColor(255, 255, 255))
-POLLEN = QColor(255, 214, 102)
+PAPER = (QColor(235, 87, 87), QColor(255, 159, 67), QColor(255, 214, 82), QColor(80, 190, 120),
+         QColor(72, 160, 235), QColor(160, 110, 225), QColor(255, 120, 175))
 
 
 class ConfettiBurst(QWidget):
-    """Leaves, petals and pollen that pop out of the plant's crown and flutter down.
+    """Paper confetti that pops out of the plant's crown and flutters down, plus the
+    rings of sparks of small fireworks above it.
 
     A separate transparent, click-through window (the plant's own window is too small to
     hold a burst), centred on the crown. It closes itself once everything has faded.
@@ -274,21 +274,33 @@ class ConfettiBurst(QWidget):
         self._last = time.monotonic()
         self._timer = QTimer(self, timeout=self._step, interval=int(1000 * self.DT))
 
-    def burst(self, n):
+    def throw(self, n):
         """Throw n particles up and out in a wide fan."""
         for _ in range(n):
             ang = math.radians(random.uniform(-150, -30))   # upward fan (screen y points down)
             speed = random.uniform(320, 640)
-            kind = random.choices(("leaf", "petal", "pollen"), (4, 3, 3))[0]
-            colour = (random.choice(LEAF_GREENS) if kind == "leaf" else
-                      random.choice(PETALS) if kind == "petal" else POLLEN)
             self.particles.append({
                 "x": self.ORIGIN.x() + random.uniform(-25, 25), "y": self.ORIGIN.y(),
                 "vx": math.cos(ang) * speed, "vy": math.sin(ang) * speed,
                 "rot": random.uniform(0, 360), "spin": random.uniform(-300, 300),
-                "size": random.uniform(8, 15) if kind != "pollen" else random.uniform(3, 6),
-                "kind": kind, "colour": colour, "age": 0.0, "life": random.uniform(2.0, 2.9),
+                "size": random.uniform(5, 8), "kind": "paper", "colour": random.choice(PAPER),
+                "age": 0.0, "life": random.uniform(2.0, 2.9),
                 "flutter": random.uniform(0, 6.28)})
+        self._run()
+
+    def firework(self, dx, dy, colour, n=30):
+        """One ring of n sparks, centred (dx, dy) pixels from the crown."""
+        for i in range(n):
+            ang = math.tau * i / n
+            speed = random.uniform(170, 200)
+            self.particles.append({
+                "x": self.ORIGIN.x() + dx, "y": self.ORIGIN.y() + dy,
+                "vx": math.cos(ang) * speed, "vy": math.sin(ang) * speed,
+                "size": random.uniform(2.0, 2.8), "kind": "spark", "colour": colour,
+                "age": 0.0, "life": random.uniform(1.2, 1.6)})
+        self._run()
+
+    def _run(self):
         if not self._timer.isActive():
             self._last = time.monotonic()
             self._timer.start()
@@ -300,6 +312,13 @@ class ConfettiBurst(QWidget):
         self._last = now
         for q in self.particles:
             q["age"] += dt
+            if q["kind"] == "spark":   # spreads, slows and droops slightly
+                drag = max(0.0, 1.0 - 2.2 * dt)
+                q["vx"] *= drag
+                q["vy"] = q["vy"] * drag + 60 * dt
+                q["x"] += q["vx"] * dt
+                q["y"] += q["vy"] * dt
+                continue
             q["vy"] += self.GRAVITY * dt
             q["vx"] *= max(0.0, 1.0 - 1.6 * dt)   # air drag: the burst slows into a flutter
             q["vy"] *= max(0.0, 1.0 - 0.9 * dt)
@@ -321,21 +340,21 @@ class ConfettiBurst(QWidget):
             fade = clamp((q["life"] - q["age"]) / 0.7)   # fade over the last 0.7 s
             c = QColor(q["colour"])
             c.setAlphaF(fade)
+            if q["kind"] == "spark":   # a short streak trailing behind the spark
+                head = QPointF(q["x"], q["y"])
+                p.setPen(QPen(c, q["size"], Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                p.drawLine(head, head - QPointF(q["vx"], q["vy"]) * 0.06)
+                p.setPen(Qt.PenStyle.NoPen)
+                continue
             p.save()
             p.translate(q["x"], q["y"])
             p.rotate(q["rot"])
             sz = q["size"]
             p.setBrush(c)
-            if q["kind"] == "leaf":
-                p.drawEllipse(QRectF(-sz, -sz * 0.5, sz * 2, sz))
-                p.setPen(QPen(QColor(255, 255, 255, int(110 * fade)), 1))
-                p.drawLine(QPointF(-sz, 0), QPointF(sz, 0))   # midrib
-                p.setPen(Qt.PenStyle.NoPen)
-            elif q["kind"] == "petal":
-                p.drawEllipse(QRectF(-sz * 0.6, -sz, sz * 1.2, sz * 2))
-            else:   # pollen sparkle: twinkles
-                tw = 0.6 + 0.4 * math.sin(q["flutter"] * 3)
-                p.drawEllipse(QPointF(0, 0), sz * tw, sz * tw)
+            flip = math.cos(q["flutter"] * 2)   # the strip turns over as it falls
+            if flip < 0:
+                p.setBrush(c.darker(130))       # its shaded back
+            p.drawRect(QRectF(-sz, -sz * 0.55 * abs(flip), sz * 2, sz * 1.1 * abs(flip)))
             p.restore()
         p.end()
 
@@ -350,8 +369,11 @@ SCALE = 0.75
 VIEW_W, VIEW_H = round(WIN_W * SCALE), round(WIN_H * SCALE)   # the plant's area in pixels
 TIMER_W = 66                      # extra room right of the plant for the timer (fits '24:00:00')
 TIMER_PX = 11                     # timer font size in pixels (the plant is ~248 px tall)
-CUE_BURSTS = ((0.0, 34), (0.8, 22), (1.6, 22), (2.4, 22), (3.2, 22))   # finish cue: (seconds after the end, particles) per burst
-HOP_S, HOP_PX = 0.45, 14              # the plant hops up this many pixels as each burst goes off
+CONFETTI_S, CONFETTI_PER_S = 3.5, 35  # finish cue: one non-stop stream of confetti, this long and this dense
+CUE_FIREWORKS = (                     # (seconds after the end, x and y from the crown, colour)
+    (0.4, -110, -170, QColor(255, 196, 64)),
+    (1.6, 115, -200, QColor(255, 110, 160)),
+    (2.8, -10, -220, QColor(110, 200, 255)))
 MASK_MARGIN = 14   # slack around the leaves in the input mask
 # Planting animation (Start / Restart): a seed drops into the pot, a small watering can tilts in from the right,
 # sprays drops onto the soil, then fades away. Growth and the timer start once it has finished.
@@ -426,8 +448,8 @@ class PlantWidget(QWidget):
         self._pts = None
         self._last = time.monotonic()
         self._cue_on, self._cue_t = False, 0.0   # finish cue running / seconds since it started
-        self._bursts_fired = 0                   # how many of CUE_BURSTS have gone off
-        self._hop = 0.0                          # current upward hop in pixels
+        self._confetti_thrown = 0                # confetti particles thrown so far in this cue
+        self._fireworks_fired = 0                # how many of CUE_FIREWORKS have gone off
         self._plant_t = None                     # seconds into the planting animation (None = off)
         self._confetti = None
         self._timer_font = QFont()
@@ -527,35 +549,34 @@ class PlantWidget(QWidget):
             self._update_mask(self._pts, WIN_H - POT_H)
 
     def _tick_cue(self, dt):
-        """Finish cue: the plant pops leaves, petals and pollen (five bursts), hopping as each
-        goes off."""
+        """Finish cue: the plant streams paper confetti for a few seconds while three
+        small fireworks go off above it."""
         pending = self.state.done_pending
         if pending and not self._cue_on:
-            self._cue_t, self._bursts_fired = 0.0, 0
+            self._cue_t, self._confetti_thrown, self._fireworks_fired = 0.0, 0, 0
         self._cue_on = pending
-        hop = 0.0
         if pending:
             self._cue_t += dt
-            while (self._bursts_fired < len(CUE_BURSTS)
-                   and self._cue_t >= CUE_BURSTS[self._bursts_fired][0]):
-                self._fire_burst(CUE_BURSTS[self._bursts_fired][1])
-                self._bursts_fired += 1
-            for at, _n in CUE_BURSTS:
-                since = self._cue_t - at
-                if 0.0 <= since < HOP_S:
-                    hop = max(hop, HOP_PX * math.sin(math.pi * since / HOP_S))
-        self._hop = hop
+            due = int(min(self._cue_t, CONFETTI_S) * CONFETTI_PER_S)
+            if due > self._confetti_thrown:
+                self._overlay().throw(due - self._confetti_thrown)
+                self._confetti_thrown = due
+            while (self._fireworks_fired < len(CUE_FIREWORKS)
+                   and self._cue_t >= CUE_FIREWORKS[self._fireworks_fired][0]):
+                self._overlay().firework(*CUE_FIREWORKS[self._fireworks_fired][1:])
+                self._fireworks_fired += 1
         if (self._confetti is not None and self._confetti.done()
-                and (not pending or self._bursts_fired >= len(CUE_BURSTS))):
+                and (not pending or self._cue_t >= CONFETTI_S)):
             self._confetti.close()
             self._confetti.deleteLater()
             self._confetti = None
 
-    def _fire_burst(self, n):
+    def _overlay(self):
+        """The particle window, created on first use."""
         if self._confetti is None:
             crown = self.mapToGlobal(QPoint(VIEW_W // 2, int(VIEW_H * 0.42)))
             self._confetti = ConfettiBurst(crown)
-        self._confetti.burst(n)
+        return self._confetti
 
     def _wilt_eased(self):
         return smooth(self.state.wilt, 0.0, 1.0)
@@ -842,7 +863,6 @@ class PlantWidget(QWidget):
 
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.translate(0, -self._hop)   # the finish-cue hop (screen pixels)
         p.scale(SCALE, SCALE)   # everything below is in the 300x330 design units
 
         # Soil mound, then a seed that sinks out of sight as the sprout appears.
@@ -903,7 +923,6 @@ class PlantWidget(QWidget):
         # `need` is in design units; the window is SCALE times that size.
         need = QRectF(need.x() * SCALE, need.y() * SCALE, need.width() * SCALE,
                       need.height() * SCALE).toAlignedRect().intersected(self.rect())
-        need = need.adjusted(0, -HOP_PX, 0, 0).intersected(self.rect())   # room for the hop
         # the mask is also the visible shape: the timer must be inside it
         need = need.united(self._timer_rect().toAlignedRect()).intersected(self.rect())
         if self._plant_t is not None:   # room for the falling seed and the watering can
