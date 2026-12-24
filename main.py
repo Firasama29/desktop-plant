@@ -44,6 +44,8 @@ MAX_IDLE_LIMIT_MIN = 1440.0
 MAX_POS = 100_000              # saved window coordinates are limited to this: Qt rejects huge ints (#26)
 WILT_SECONDS = 180.0          # idle -> fully wilted
 RECOVER_SECONDS = 20.0        # active again -> fully recovered
+BREAK_SECONDS = 300.0         # length of a break
+DEMO_BREAK_SECONDS = 10.0     # the same in --demo, so it can be tried quickly
 FPS = 20             # the sway is slow, so 20 looks the same as 30 at roughly half the CPU (#3)
 IDLE_POLL_MS = 1500
 MAX_DT = 2.0                  # a longer gap between ticks is a stall/suspend: ignore it
@@ -67,6 +69,25 @@ def bounded(value, lo, hi, default):
 
 def lerp(a, b, t):
     return a + (b - a) * t
+
+
+def split_secs(secs):
+    """Whole seconds as (hours, minutes, seconds)."""
+    h, rem = divmod(secs, 3600)
+    return (h, *divmod(rem, 60))
+
+
+def clock_text(secs):
+    """'12:30', or '1:05:00' from an hour up."""
+    h, m, sec = split_secs(secs)
+    return f"{h}:{m:02d}:{sec:02d}" if h else f"{m:02d}:{sec:02d}"
+
+
+def words_text(secs):
+    """'12 min 30 s', or '1 h 5 min' from an hour up."""
+    h, m, sec = split_secs(secs)
+    return " ".join(part for part in (f"{h} h" if h else "", f"{m} min" if m else "",
+                                      f"{sec} s" if sec and not h else "") if part)
 
 
 def mix(c1, c2, t):
@@ -93,16 +114,28 @@ class PlantState:
         self.started = False  # every launch begins as a seed that waits for "Start growth" (not saved)
         self.paused = True    # frozen: no growth, no wilting (not saved; True until started)
         self.done_pending = False   # growth just finished and the user hasn't noticed yet (not saved)
+        self.break_s = BREAK_SECONDS
+        self.break_left = None      # seconds left of the break, None = no break (not saved)
+        self.break_over = False     # a break just ended and the user hasn't noticed yet (not saved)
+        self._since_break = math.inf   # idle time from before the end of a break doesn't count
         self.pos = None       # (x, y) of the window if the user dragged it, else None
 
     # -- simulation --
     def update(self, dt, idle_seconds):
         """Advance by dt seconds given the current system idle time."""
+        if self.break_left is not None:   # the plant neither grows nor wilts during a break
+            self.idle = False
+            self.break_left -= dt
+            if self.break_left <= 0:
+                self.end_break()
+                self.break_over = self.done_pending = True
+            return
+        self._since_break += dt
         if self.paused:
             self.idle = False   # frozen: no growth, no wilting, whatever the idle time
             return
         was_growing = self.progress < 1.0
-        self.idle = idle_seconds > self.idle_limit_min * 60.0
+        self.idle = min(idle_seconds, self._since_break) > self.idle_limit_min * 60.0
         if self.idle:
             # Growth is paused; the plant wilts gradually and then stays wilted.
             self.wilt = clamp(self.wilt + dt / WILT_SECONDS)
@@ -112,15 +145,25 @@ class PlantState:
             if was_growing and self.progress >= 1.0:
                 self.done_pending = True
 
+    def start_break(self):
+        self.acknowledge()
+        self.break_left = self.break_s
+
+    def end_break(self):
+        """Back to whatever the plant was doing before the break."""
+        if self.break_left is not None:
+            self.break_left, self._since_break = None, 0.0
+
     def restart(self):
+        self.end_break()
         self.started, self.paused = True, False   # a fresh start grows right away
         self.progress = 0.0
         self.wilt = 0.0
-        self.done_pending = False
+        self.acknowledge()
 
     def acknowledge(self):
-        """The user has seen that the period ended: stop showing the finish cue."""
-        self.done_pending = False
+        """The user has seen that the period or break ended: stop showing the finish cue."""
+        self.done_pending = self.break_over = False
 
     def set_period(self, minutes):
         self.period_min = bounded(minutes, MIN_PERIOD_MIN, MAX_PERIOD_MIN, self.period_min)
@@ -133,21 +176,23 @@ class PlantState:
         """Time until full bloom as a clock, e.g. '12:30' or '1:05:00' ('00:00' once fully grown)."""
         if self.progress >= 1.0:
             return "00:00"
-        h, rem = divmod(self._secs_left(), 3600)
-        m, sec = divmod(rem, 60)
-        return f"{h}:{m:02d}:{sec:02d}" if h else f"{m:02d}:{sec:02d}"
+        return clock_text(self._secs_left())
+
+    @property
+    def timer_text(self):
+        """What the small timer shows: the break while there is one, else the time until full bloom."""
+        if self.break_left is not None:
+            return f"Break\n{clock_text(math.ceil(self.break_left))}"
+        return "Break\nover" if self.break_over else self.time_left_clock
 
     @property
     def time_left_text(self):
-        """Time until full bloom, e.g. '12 min 30 s left' ('' once fully grown)."""
+        """Time until full bloom, e.g. '12 min 30 s left' ('' once fully grown), or of the break."""
+        if self.break_left is not None:
+            return f"Break: {words_text(math.ceil(self.break_left))} left"
         if self.progress >= 1.0 or not self.started:
             return ""
-        secs = self._secs_left()
-        h, rem = divmod(secs, 3600)
-        m, sec = divmod(rem, 60)
-        text = " ".join(part for part in (f"{h} h" if h else "", f"{m} min" if m else "",
-                                          f"{sec} s" if sec and not h else "") if part)
-        return f"{text} left" + (" (paused)" if self.idle or self.paused else "")
+        return f"{words_text(self._secs_left())} left" + (" (paused)" if self.idle or self.paused else "")
 
     @property
     def status(self):
@@ -971,13 +1016,15 @@ class PlantWidget(QWidget):
                       TIMER_W - 6, POT_H * SCALE)
 
     def _draw_timer(self, p):
-        """Small countdown to the right of the pot: dimmed while idle or paused."""
-        text = self.state.time_left_clock
+        """Small countdown to the right of the pot: dimmed while idle or paused, but not for a break."""
+        s = self.state
+        text = s.timer_text
         p.resetTransform()
         p.setFont(self._timer_font)
         box = self._timer_rect()
         align = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
-        alpha = 120 if self.state.idle or self.state.paused else 235
+        on_break = s.break_left is not None or s.break_over
+        alpha = 120 if (s.idle or s.paused) and not on_break else 235
         p.setPen(QColor(0, 0, 0, alpha // 2))            # soft shadow keeps it readable on any wallpaper
         p.drawText(box.translated(1, 1), align, text)
         p.setPen(QColor(255, 255, 255, alpha))
@@ -1045,11 +1092,17 @@ class PlantWidget(QWidget):
         menu.addAction("Set exact period...", self._ask_period)
         menu.addAction("Set idle limit...", self._ask_idle_limit)
         menu.addSeparator()
-        if not self.state.started:
-            label = "Start growth"
+        on_break = self.state.break_left is not None
+        if on_break:
+            menu.addAction("End break", self.state.end_break)
         else:
-            label = "Resume growth" if self.state.paused else "Pause growth"
-        menu.addAction(label, self._toggle_pause)
+            menu.addAction("Start 5-minute break", self.state.start_break)
+        if not self.state.started:
+            menu.addAction("Start growth", self._toggle_pause)
+        elif self.state.paused:
+            menu.addAction("Resume growth", self._toggle_pause)
+        elif not on_break:   # a break already holds the growth
+            menu.addAction("Pause growth", self._toggle_pause)
         if self.state.started:   # nothing to restart before the first Start
             menu.addAction("Start new session", self._restart)
         menu.addSeparator()
@@ -1057,6 +1110,7 @@ class PlantWidget(QWidget):
         menu.exec(e.globalPos())
 
     def _toggle_pause(self):
+        self.state.end_break()   # starting or resuming growth during a break ends it
         if not self.state.started:   # first click after launch: begin growing
             self.state.started, self.state.paused = True, False
             self._play_planting()
@@ -1090,13 +1144,15 @@ class PlantWidget(QWidget):
 # ==================================================================== main ==
 def main():
     if "--demo" in sys.argv:
-        # Quick manual test: throwaway config, 1-min growth, wilts after 6 s idle.
+        # Quick manual test: throwaway config, 1-min growth, wilts after 6 s idle, 10 s breaks.
         sys.argv.remove("--demo")
         state = PlantState(Path(tempfile.gettempdir()) / "desktop-plant-demo.json")
         state.period_min, state.idle_limit_min = 1.0, 0.1
         state.started, state.paused = True, False   # the demo runs right away
+        state.break_s = DEMO_BREAK_SECONDS
         state.progress = 0.9   # start nearly grown so the leaves show right away
-        print("desktop-plant: demo mode (1 min growth, wilts after 6 s idle, real config untouched)")
+        print("desktop-plant: demo mode (1 min growth, wilts after 6 s idle, 10 s breaks, "
+              "real config untouched)")
     else:
         state = PlantState()
         state.load()

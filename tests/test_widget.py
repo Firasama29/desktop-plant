@@ -4,6 +4,8 @@ import os
 
 import pytest
 
+from PyQt6.QtGui import QContextMenuEvent
+
 import main
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"   # after `import main`, which may force xcb on Wayland
@@ -121,3 +123,30 @@ def test_finished_plants_follow_a_drag_and_switch_sides_at_the_screen_edge(widge
 def test_the_finished_row_runs_no_timer(widget):
     finish_and_restart(widget)
     assert not widget._finished.findChildren(main.QTimer)
+
+
+def menu_actions(widget, monkeypatch):
+    """The right-click menu as {label: action}, without opening it."""
+    shown = {}
+    monkeypatch.setattr(main.QMenu, "exec", lambda menu, _: shown.update({a.text(): a for a in menu.actions()}))
+    pos = main.QPoint(0, 0)
+    widget.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Reason.Mouse, pos, pos))
+    return shown
+
+
+def test_break_from_the_menu(widget, monkeypatch):
+    widget.state.restart()
+    widget.state.progress = 1.0
+    menu_actions(widget, monkeypatch)["Start 5-minute break"].trigger()
+    assert widget.state.break_left == main.BREAK_SECONDS
+    assert widget._finished is None           # no new pot
+    actions = menu_actions(widget, monkeypatch)
+    assert "Start 5-minute break" not in actions and "Pause growth" not in actions
+    actions["End break"].trigger()
+    assert widget.state.break_left is None
+
+
+def test_starting_growth_during_a_break_ends_it(widget, monkeypatch):
+    menu_actions(widget, monkeypatch)["Start 5-minute break"].trigger()
+    menu_actions(widget, monkeypatch)["Start growth"].trigger()
+    assert widget.state.break_left is None and widget.state.started

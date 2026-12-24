@@ -16,7 +16,7 @@ hole pattern. When you're idle the stalks bow, the leaves curl and turn yellow-b
     .venv/bin/python main.py
 
 Or just `./run.sh` (creates the venv on first use). `./run.sh --demo` is a quick try-out: 1-minute
-growth, wilts after 6 s idle, throwaway config.
+growth, wilts after 6 s idle, breaks last 10 s instead of 5 minutes, throwaway config.
 
 On Wayland it forces `QT_QPA_PLATFORM=xcb` (XWayland) and prints a warning; idle detection and
 positioning may be limited there.
@@ -37,13 +37,24 @@ are cleared when you quit.
 
 ![Three small finished plants beside the growing one, as a seed, half grown and fully grown](docs/finished-row.png)
 
+## 5-minute break
+Right-click -> "Start 5-minute break", at any time. Breaks never start by themselves. The timer beside the pot counts
+the break down, and the plant neither grows nor wilts. When the break is over the finish cue plays and the timer reads
+"Break over" until you hover or click the plant.
+
+A break adds no pot and starts no new session: a plant that was still growing carries on from where it was, a fully
+grown one waits for "Start new session". "End break" in the same menu stops a break early, and so does starting a
+new session. The countdown stands still while the computer is suspended.
+
+![The timer during a break, and after it](docs/break.png)
+
 ## Timer
 A small countdown (`MM:SS`, or `H:MM:SS` over an hour) sits to the right of the pot, showing the time left
 until full bloom, starting at the full period when growth starts or a new session begins. It dims while you're idle
 (growth paused) and reads `00:00` once the plant is fully grown.
 
 ## Controls
-- Right-click the plant: start/pause/resume, period +/-5 min, exact period, idle limit, new session, quit.
+- Right-click the plant: start/pause/resume, 5-minute break, period +/-5 min, exact period, idle limit, new session, quit.
 - Every launch (including after a reboot) begins as a seed and does **not** grow until you choose
   right-click -> "Start growth". Growth progress is not kept between launches.
 - Start growth and Start new session play a short planting animation (about 2.5 s): a seed drops into the

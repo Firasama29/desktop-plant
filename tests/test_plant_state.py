@@ -267,3 +267,54 @@ def test_save_is_atomic_and_creates_the_folder(tmp_path):
     s = PlantState(tmp_path / "new" / "dir" / "config.json")
     s.save()
     assert s.path.exists() and not s.path.with_suffix(".tmp").exists()
+
+
+# -------------------------------------------------------------------- break --
+def test_finishing_a_period_does_not_start_a_break(running):
+    running.update(601, 0)
+    assert running.progress == 1.0 and running.break_left is None
+
+
+def test_break_lasts_five_minutes_and_holds_the_plant(running):
+    running.update(60, 0)
+    grown = running.progress
+    running.start_break()
+    assert running.timer_text == "Break\n05:00"
+    running.update(299, 10**6)                # away from the computer: no wilting either
+    assert running.timer_text == "Break\n00:01"
+    assert running.time_left_text == "Break: 1 s left"
+    assert (running.progress, running.wilt, running.done_pending) == (grown, 0.0, False)
+    running.update(1, 10**6)
+    assert running.break_left is None and running.done_pending
+    assert running.timer_text == "Break\nover"
+    running.acknowledge()
+    assert running.timer_text == running.time_left_clock == "09:00"
+
+
+def test_idle_time_during_a_break_does_not_wilt_the_plant_afterwards(running):
+    running.start_break()
+    running.update(300, 300)
+    running.update(10, 310)                   # over the 5-minute limit only if the break counted
+    assert not running.idle and running.wilt == 0.0
+    running.update(300, 610)
+    assert running.idle
+
+
+def test_after_a_break_the_plant_does_what_it_did_before(state, running):
+    running.paused = True
+    running.start_break()
+    running.update(300, 0)
+    running.update(60, 0)
+    assert running.paused and running.progress == 0.0
+    running.paused = False
+    running.start_break()
+    running.end_break()                       # ended early: no cue
+    assert not running.done_pending and not running.break_over
+    running.update(60, 0)
+    assert running.progress == pytest.approx(0.1)
+
+
+def test_a_new_session_ends_the_break(running):
+    running.start_break()
+    running.restart()
+    assert running.break_left is None and running.timer_text == "10:00"
