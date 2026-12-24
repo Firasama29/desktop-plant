@@ -1,4 +1,4 @@
-# Desktop Plant
+# Plantoro
 
 A small monstera on the bottom edge of your screen. It grows while you work, wilts while you're idle.
 
@@ -65,7 +65,8 @@ until full bloom, starting at the full period when growth starts or a new sessio
   Resume from the same menu item. Start new session also starts/resumes. Pause is not remembered across launches.
 - Mouse wheel over the plant: period +/-1 min. Hover, or left-click without dragging, to see how much time is left.
 - Hold the left mouse button on the plant and drag to move it anywhere; the position is remembered.
-- Settings (period, idle limit, position) are saved to `~/.config/desktop-plant/config.json`.
+- Settings (period, idle limit, position) are saved to `~/.config/plantoro/config.json`.
+  Settings from before the rename (`~/.config/desktop-plant/`) are copied over on the first launch.
 
 ## Tests
 
@@ -79,7 +80,7 @@ until full bloom, starting at the full period when growth starts or a new sessio
 
     ./install-launcher.sh
 
-Needs `flock` (util-linux, preinstalled on Ubuntu). Adds "Desktop Plant" with its icon to your app grid and search. Opening it while the plant is
+Needs `flock` (util-linux, preinstalled on Ubuntu). Adds "Plantoro" with its icon to your app grid and search. Opening it while the plant is
 already running does nothing (only one copy runs). Re-run it if you move this folder.
 
 While it runs the plant behaves like a normal app: the dock shows it as running, clicking the dock
@@ -92,4 +93,4 @@ The icons in `assets/icons/` are generated from the plant's own leaf drawing:
 ## Autostart (optional)
 
     mkdir -p ~/.config/autostart
-    sed "s|@DIR@|$PWD|; s|@PYTHON@|$PWD/.venv/bin/python|" desktop-plant.desktop > ~/.config/autostart/desktop-plant.desktop
+    sed "s|@DIR@|$PWD|; s|@PYTHON@|$PWD/.venv/bin/python|" plantoro.desktop > ~/.config/autostart/plantoro.desktop

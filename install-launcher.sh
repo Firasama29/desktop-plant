@@ -1,5 +1,5 @@
 #!/bin/bash
-# Install the Desktop Plant launcher and icon for the current user, so it shows up in the
+# Install the Plantoro launcher and icon for the current user, so it shows up in the
 # app grid and in search.  Re-run it after moving this folder.  Usage: ./install-launcher.sh
 set -e
 DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -11,23 +11,32 @@ case "$DIR$HOME" in
 esac
 
 for sz in 512 256 128 64 48 32; do
-  install -D -m 644 "$DIR/assets/icons/$sz.png" "$DATA/icons/hicolor/${sz}x${sz}/apps/desktop-plant.png"
+  install -D -m 644 "$DIR/assets/icons/$sz.png" "$DATA/icons/hicolor/${sz}x${sz}/apps/plantoro.png"
 done
 
 mkdir -p "$DATA/applications" "$HOME/.cache"
 # flock: opening the launcher twice must not start a second plant.
-cat > "$DATA/applications/desktop-plant.desktop" <<EOF
+cat > "$DATA/applications/plantoro.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=Desktop Plant
+Name=Plantoro
 Comment=A plant that grows while you work and wilts while you're away
-Exec=flock -n "$HOME/.cache/desktop-plant.lock" "$DIR/run.sh"
+Exec=flock -n "$HOME/.cache/plantoro.lock" "$DIR/run.sh"
 Path=$DIR
-Icon=desktop-plant
-StartupWMClass=desktop-plant
+Icon=plantoro
+StartupWMClass=plantoro
 Terminal=false
 Categories=Utility;
 Keywords=plant;widget;monstera;
 EOF
+
+# The app used to be called Desktop Plant: remove that entry and its icons, and move autostart over.
+AUTOSTART="${XDG_CONFIG_HOME:-$HOME/.config}/autostart"
+if [ -e "$AUTOSTART/desktop-plant.desktop" ]; then
+  sed "s|@DIR@|$DIR|; s|@PYTHON@|$DIR/.venv/bin/python|" "$DIR/plantoro.desktop" > "$AUTOSTART/plantoro.desktop"
+  rm -f "$AUTOSTART/desktop-plant.desktop"
+fi
+rm -f "$DATA/applications/desktop-plant.desktop" "$DATA"/icons/hicolor/*/apps/desktop-plant.png
+
 update-desktop-database "$DATA/applications" 2>/dev/null || true
-echo "Installed. Open the app grid (or press Super) and look for \"Desktop Plant\"."
+echo "Installed. Open the app grid (or press Super) and look for \"Plantoro\"."

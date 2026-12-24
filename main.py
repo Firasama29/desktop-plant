@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Desktop Plant - a small plant that grows while you work and wilts while you're away.
+"""Plantoro - a small plant that grows while you work and wilts while you're away.
 
 Classes
   PlantState   - growth / wilt model and persistence (no Qt, no drawing)
@@ -24,7 +24,7 @@ _wayland = (os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland"
             or bool(os.environ.get("WAYLAND_DISPLAY")))
 if _wayland and os.environ.get("QT_QPA_PLATFORM") != "xcb":
     os.environ["QT_QPA_PLATFORM"] = "xcb"
-    print("desktop-plant: Wayland session detected, running through XWayland (xcb). "
+    print("plantoro: Wayland session detected, running through XWayland (xcb). "
           "Idle detection and window positioning may be limited.", file=sys.stderr)
 
 from PyQt6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QTimer
@@ -32,7 +32,8 @@ from PyQt6.QtGui import (QColor, QFont, QGuiApplication, QPainter, QPainterPath,
                          QPixmap, QRegion, QTransform)
 from PyQt6.QtWidgets import QApplication, QInputDialog, QMenu, QToolTip, QWidget
 
-CONFIG_PATH = Path.home() / ".config" / "desktop-plant" / "config.json"
+CONFIG_PATH = Path.home() / ".config" / "plantoro" / "config.json"
+OLD_CONFIG_PATH = Path.home() / ".config" / "desktop-plant" / "config.json"  # before the rename
 
 # ----------------------------------------------------------------- tunables --
 DEFAULT_PERIOD_MIN = 25.0     # time from seed to full bloom
@@ -236,7 +237,7 @@ class PlantState:
         except FileNotFoundError:
             pass
         except (ValueError, TypeError, IndexError, KeyError, AttributeError, OverflowError, OSError) as e:
-            print(f"desktop-plant: ignoring unreadable config ({e})", file=sys.stderr)
+            print(f"plantoro: ignoring unreadable config ({e})", file=sys.stderr)
 
     def save(self):
         try:
@@ -246,7 +247,7 @@ class PlantState:
             tmp.write_text(json.dumps(self.to_dict(), indent=2))
             os.replace(tmp, path)  # atomic: never leaves a half-written file
         except OSError as e:
-            print(f"desktop-plant: could not save config ({e})", file=sys.stderr)
+            print(f"plantoro: could not save config ({e})", file=sys.stderr)
 
 
 # ============================================================== IdleMonitor ==
@@ -274,7 +275,7 @@ class IdleMonitor:
         except Exception:
             self._display = self._root = None
         if not self._root and not self._xprintidle:
-            print("desktop-plant: no idle source (XScreenSaver ext / xprintidle). "
+            print("plantoro: no idle source (XScreenSaver ext / xprintidle). "
                   "Install with: sudo apt install xprintidle. Plant will never wilt.",
                   file=sys.stderr)
 
@@ -587,7 +588,7 @@ class PlantWidget(QWidget):
         # Frameless, transparent, always on top, never steals focus. Deliberately NOT a
         # Qt.Tool window: tool windows are skip-taskbar, so the dock would not see the
         # plant as a running app (no running dot, no right-click Quit).
-        self.setWindowTitle("Desktop Plant")
+        self.setWindowTitle("Plantoro")
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint |
                             Qt.WindowType.WindowStaysOnTopHint |
                             Qt.WindowType.WindowDoesNotAcceptFocus)
@@ -1191,23 +1192,37 @@ class PlantWidget(QWidget):
             self.state.save()
 
 
+def migrate_config(old=OLD_CONFIG_PATH, new=CONFIG_PATH):
+    """Copy the settings saved under the app's old name, once. The old file stays as a backup."""
+    if new.exists() or not old.exists():
+        return
+    try:
+        new.parent.mkdir(parents=True, exist_ok=True)
+        tmp = new.with_suffix(".tmp")
+        shutil.copyfile(old, tmp)
+        os.replace(tmp, new)
+    except OSError as e:
+        print(f"plantoro: could not copy the old settings ({e})", file=sys.stderr)
+
+
 # ==================================================================== main ==
 def main():
     if "--demo" in sys.argv:
         # Quick manual test: throwaway config, 1-min growth, wilts after 6 s idle, 10 s breaks.
         sys.argv.remove("--demo")
-        state = PlantState(Path(tempfile.gettempdir()) / "desktop-plant-demo.json")
+        state = PlantState(Path(tempfile.gettempdir()) / "plantoro-demo.json")
         state.period_min, state.idle_limit_min = 1.0, 0.1
         state.started, state.paused = True, False   # the demo runs right away
         state.break_s = DEMO_BREAK_SECONDS
         state.progress = 0.9   # start nearly grown so the leaves show right away
-        print("desktop-plant: demo mode (1 min growth, wilts after 6 s idle, 10 s breaks, "
+        print("plantoro: demo mode (1 min growth, wilts after 6 s idle, 10 s breaks, "
               "real config untouched)")
     else:
+        migrate_config()
         state = PlantState()
         state.load()
     app = QApplication(sys.argv)
-    app.setApplicationName("desktop-plant")
+    app.setApplicationName("plantoro")
     app.setQuitOnLastWindowClosed(False)  # dialogs closing must not quit the app
     app.aboutToQuit.connect(state.save)
     signal.signal(signal.SIGINT, lambda *_: app.quit())
