@@ -64,3 +64,50 @@ def test_finish_cue_fires_fireworks_and_closes_the_overlay(widget):
     overlay._step()
     widget._tick_cue(0.05)
     assert widget._confetti is None
+
+
+def finish_and_restart(widget, times=1):
+    for _ in range(times):
+        widget.state.progress = 1.0
+        widget._restart()
+
+
+def test_new_session_keeps_the_finished_plant_beside_the_new_pot(widget):
+    widget.move(500, 300)
+    finish_and_restart(widget)
+    row = widget._finished
+    assert len(row.pots) == 1 and row.isVisible()
+    assert widget.state.progress == 0.0 and widget._plant_t is not None
+    assert row.geometry().right() < widget.x()
+    assert row.geometry().bottom() == widget.geometry().bottom()
+
+
+def test_restarting_an_unfinished_plant_adds_no_pot(widget):
+    widget.state.progress = 0.6
+    widget._restart()
+    assert widget._finished is None
+    assert widget.state.progress == 0.0
+
+
+def test_only_the_latest_finished_plants_are_kept(widget):
+    finish_and_restart(widget)
+    first = widget._finished.pots[0]
+    finish_and_restart(widget, main.MAX_FINISHED)
+    assert len(widget._finished.pots) == main.MAX_FINISHED
+    assert first not in widget._finished.pots
+
+
+def test_finished_plants_follow_a_drag_and_switch_sides_at_the_screen_edge(widget):
+    widget.show()
+    widget.move(500, 300)
+    finish_and_restart(widget)
+    row = widget._finished
+    widget.move(450, 250)
+    assert row.geometry().right() == widget.x() - 1
+    widget.move(0, 250)
+    assert row.x() == widget.geometry().right() + 1
+
+
+def test_the_finished_row_runs_no_timer(widget):
+    finish_and_restart(widget)
+    assert not widget._finished.findChildren(main.QTimer)

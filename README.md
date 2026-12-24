@@ -29,6 +29,14 @@ of `main.py` (1.0 = original size).
 When the growth period ends, the plant throws a non-stop stream of multicolour paper confetti for
 3.5 s that flutters down, while three small fireworks go off above it (about 6 s in total). No sound.
 
+## A new pot each session
+Once the plant is fully grown, right-click -> "Start new session" plants a seed in a new pot. The finished
+plant shrinks to half size and stands to the left of it (to the right if there is no room on the left).
+The last 4 finished plants are kept. They are still pictures, so they use next to no CPU, and they are
+cleared when you quit. "Restart growth" on a plant that isn't fully grown replants the same pot.
+
+![Three small finished plants beside the one that is growing](docs/finished-row.png)
+
 ## Timer
 A small countdown (`MM:SS`, or `H:MM:SS` over an hour) sits to the right of the pot, showing the time left
 until full bloom, starting at the full period when growth starts or restarts. It dims while you're idle
@@ -38,7 +46,7 @@ until full bloom, starting at the full period when growth starts or restarts. It
 - Right-click the plant: start/pause/resume, period +/-5 min, exact period, idle limit, restart, quit.
 - Every launch (including after a reboot) begins as a seed and does **not** grow until you choose
   right-click -> "Start growth". Growth progress is not kept between launches.
-- Start growth and Restart growth play a short planting animation (about 2.5 s): a seed drops into the
+- Start growth, Restart growth and Start new session play a short planting animation (about 2.5 s): a seed drops into the
   pot, a small watering can tilts in, waters it and disappears. Growth and the timer start only once the
   watering is done (until then the timer shows the full period).
 - Pause growth freezes growth and wilting, even while idle; the timer dims and the tooltip says `(paused)`.
