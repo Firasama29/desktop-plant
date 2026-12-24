@@ -331,3 +331,24 @@ def test_a_new_session_ends_the_break(running):
     running.start_break()
     running.restart()
     assert running.break_left is None and running.timer_text == "10:00"
+
+
+# -- settings saved under the old app name -------------------------------------
+def test_old_settings_are_copied_once_and_kept(tmp_path):
+    old, new = tmp_path / "desktop-plant" / "config.json", tmp_path / "plantoro" / "config.json"
+    old.parent.mkdir()
+    old.write_text('{"period_min": 40, "idle_limit_min": 3, "pos": [12, 34]}')
+    main.migrate_config(old, new)
+    s = PlantState(new)
+    s.load()
+    assert (s.period_min, s.idle_limit_min, s.pos) == (40, 3, (12, 34))
+    assert old.exists()
+
+    new.write_text('{"period_min": 50}')
+    main.migrate_config(old, new)   # never overwrites the new settings
+    assert "50" in new.read_text()
+
+
+def test_migration_without_old_settings_does_nothing(tmp_path):
+    main.migrate_config(tmp_path / "old.json", tmp_path / "plantoro" / "config.json")
+    assert not (tmp_path / "plantoro").exists()
