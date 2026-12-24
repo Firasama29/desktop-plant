@@ -39,8 +39,9 @@ are cleared when you quit.
 
 ## 5-minute break
 Right-click -> "Start 5-minute break", at any time. Breaks never start by themselves. The timer beside the pot counts
-the break down, and the plant neither grows nor wilts. When the break is over the finish cue plays and the timer reads
-"Break over" until you hover or click the plant.
+the break down, and the plant neither grows nor wilts. When the break is over the plant
+wakes up with one slow stretch (about 3 s, no confetti or fireworks) and the timer reads "Break over" until you hover
+or click the plant.
 
 A break adds no pot and starts no new session: a plant that was still growing carries on from where it was, a fully
 grown one waits for "Start new session". "End break" in the same menu stops a break early, and so does starting a

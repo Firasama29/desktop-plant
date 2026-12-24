@@ -150,3 +150,28 @@ def test_starting_growth_during_a_break_ends_it(widget, monkeypatch):
     menu_actions(widget, monkeypatch)["Start 5-minute break"].trigger()
     menu_actions(widget, monkeypatch)["Start growth"].trigger()
     assert widget.state.break_left is None and widget.state.started
+
+
+def tick(widget, seconds):
+    widget._last -= seconds   # pretend this much time has passed
+    widget._tick()
+
+
+def test_plant_stretches_once_when_a_break_ends(widget):
+    widget.state.restart()
+    widget.state.start_break()
+    widget.state.break_left = 0.5
+    tick(widget, 1.0)
+    assert widget._wake_t == 0.0 and widget._confetti is None
+    widget.state.acknowledge()                # noticing it doesn't cut the movement short
+    tick(widget, 1.5)
+    assert widget._wake_t > 0.0
+    tick(widget, 1.5)
+    assert widget._wake_t is None
+    tick(widget, 1.0)
+    assert widget._wake_t is None and widget._confetti is None
+
+
+def test_the_stretch_starts_and_ends_in_the_normal_pose():
+    assert main.wake_stretch(0.0) == 0.0
+    assert main.wake_stretch(main.WAKE_S) == pytest.approx(0.0)

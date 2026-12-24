@@ -128,7 +128,7 @@ class PlantState:
             self.break_left -= dt
             if self.break_left <= 0:
                 self.end_break()
-                self.break_over = self.done_pending = True
+                self.break_over = True
             return
         self._since_break += dt
         if self.paused:
@@ -162,7 +162,7 @@ class PlantState:
         self.acknowledge()
 
     def acknowledge(self):
-        """The user has seen that the period or break ended: stop showing the finish cue."""
+        """The user has seen that the period or break ended: stop showing it."""
         self.done_pending = self.break_over = False
 
     def set_period(self, minutes):
@@ -435,6 +435,7 @@ PLANT_S = 2.6                     # total length in seconds
 SEED_FALL_S, SEED_DROP_PX = 0.55, 80   # the seed falls this many design pixels in this long
 CAN_IN, POUR_FROM, POUR_TO, CAN_OUT = 0.5, 0.95, 2.0, 2.6   # can: fades in, pours, fades out (s)
 STREAMS, DROPS, DROP_GAP_S, DROP_FALL_S = 5, 7, 0.14, 0.35   # rose sprays STREAMS streams of DROPS drops each
+WAKE_S = 2.8   # end of a break: the plant stretches once, this long in seconds, then settles
 C_CAN, C_CAN_DARK, C_DROP = QColor(96, 140, 176), QColor(66, 104, 138), QColor(150, 200, 236)
 
 # One entry per leaf, drawn back to front:
@@ -456,6 +457,11 @@ VEIN_ANGLES = tuple(math.radians(a) for a in (66, 55, 44))   # fan out toward th
 VEIN_X = (0.12, 0.31, 0.50)
 SLIT_X = tuple(x + 0.10 for x in VEIN_X)
 SLIT_LEN = (1.0, 0.95, 0.80)
+
+
+def wake_stretch(t):
+    """How far the plant stretches t seconds after a break: a small dip, then up (1) and back to 0."""
+    return -0.35 * smooth(t, 0.0, 0.5) + 1.35 * smooth(t, 0.4, 1.4) - smooth(t, 1.6, WAKE_S)
 
 
 def slit_shape(x0, side, length, depth, angle):
@@ -551,6 +557,7 @@ class PlantWidget(QWidget):
         self._confetti_thrown = 0                # confetti particles thrown so far in this cue
         self._fireworks_fired = 0                # how many of CUE_FIREWORKS have gone off
         self._plant_t = None                     # seconds into the planting animation (None = off)
+        self._wake_t = None                      # seconds into the stretch after a break (None = off)
         self._confetti = None
         self._finished = None                    # FinishedRow, created with the second session
         self._timer_font = QFont()
@@ -641,8 +648,15 @@ class PlantWidget(QWidget):
         self._last = now
         if dt > MAX_DT:  # suspend / stall: that time counts for nothing
             dt = 0.0
+        if self._wake_t is not None:
+            self._wake_t += dt
+            if self._wake_t >= WAKE_S:
+                self._wake_t = None
+        break_was_over = self.state.break_over
         if self._plant_t is None:   # growth and the timer wait until the watering has finished
             self.state.update(dt, self.idle_s)
+        if self.state.break_over and not break_was_over:
+            self._wake_t = 0.0
         # Wilted plants sway slower; phase is integrated so the change is seamless.
         self.phase += dt * lerp(1.3, 0.5, self._wilt_eased())
         self._tick_cue(dt)
@@ -858,16 +872,18 @@ class PlantWidget(QWidget):
         sway = (math.sin(self.phase + off) + 0.4 * math.sin(self.phase * 0.63 + off * 1.7)) \
             * lerp(1.0, 0.35, w)
 
+        stretch = 0.0 if self._wake_t is None else wake_stretch(self._wake_t)
+
         # Petiole: grows first, then bows over toward the outside when wilted.
-        length = plen * smooth(u, 0.0, 0.7) * (1 - 0.18 * w)
-        theta = math.radians(lean + side * w * 70)
+        length = plen * smooth(u, 0.0, 0.7) * (1 - 0.18 * w) * (1 + 0.10 * stretch)
+        theta = math.radians((lean + side * w * 70) * (1 - 0.22 * stretch))
         ctrl_a = theta * 0.35                                # arch: rises, then curves out
         attach = QPointF(base.x() + length * math.sin(theta) + sway * length * 0.06,
                          base.y() - length * math.cos(theta) + w * length * 0.15)
         # Leaf size/angle: starts as a rolled-up spear (narrow), unfurls, then splits.
         size_now = size * (0.06 + 0.94 * smooth(u, 0.2, 1.0))
         width = (0.15 + 0.85 * smooth(u, 0.4, 1.0)) * (1 - 0.35 * w)   # wilt curls it inward
-        alpha = lerp(90 - 0.6 * lean - (12 if lean == 0 else 0), 90, w * 0.7) + sway * 4
+        alpha = lerp(90 - 0.6 * lean - (12 if lean == 0 else 0), 90, w * 0.7) + sway * 4 - side * 16 * stretch   # leaves lift
         a = math.radians(alpha)
         ca, sa = math.cos(a), math.sin(a)
         ext = [(1.0, 0.0), (0.3, 0.82 * width), (0.3, -0.82 * width),
@@ -1119,6 +1135,7 @@ class PlantWidget(QWidget):
 
     def _restart(self):
         """Plant a seed in a new pot. The plant so far is kept, small, beside it."""
+        self._wake_t = None         # keep its picture in the normal pose
         if self.state.progress > 0.0:   # a seed still being watered just starts over
             if self._finished is None:
                 self._finished = FinishedRow(self)

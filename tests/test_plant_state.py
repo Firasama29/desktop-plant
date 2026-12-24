@@ -285,7 +285,8 @@ def test_break_lasts_five_minutes_and_holds_the_plant(running):
     assert running.time_left_text == "Break: 1 s left"
     assert (running.progress, running.wilt, running.done_pending) == (grown, 0.0, False)
     running.update(1, 10**6)
-    assert running.break_left is None and running.done_pending
+    assert running.break_left is None and running.break_over
+    assert not running.done_pending           # the confetti is only for a finished session
     assert running.timer_text == "Break\nover"
     running.acknowledge()
     assert running.timer_text == running.time_left_clock == "09:00"
