@@ -4,6 +4,9 @@ import os
 
 import pytest
 
+from PyQt6.QtGui import QContextMenuEvent
+from PyQt6.QtTest import QTest
+
 import main
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"   # after `import main`, which may force xcb on Wayland
@@ -121,3 +124,92 @@ def test_finished_plants_follow_a_drag_and_switch_sides_at_the_screen_edge(widge
 def test_the_finished_row_runs_no_timer(widget):
     finish_and_restart(widget)
     assert not widget._finished.findChildren(main.QTimer)
+
+
+def menu_actions(widget, monkeypatch):
+    """The right-click menu as {label: action}, without opening it."""
+    shown = {}
+    monkeypatch.setattr(main.QMenu, "exec", lambda menu, _: shown.update({a.text(): a for a in menu.actions()}))
+    pos = main.QPoint(0, 0)
+    widget.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Reason.Mouse, pos, pos))
+    return shown
+
+
+def test_break_from_the_menu(widget, monkeypatch):
+    widget.state.restart()
+    widget.state.progress = 1.0
+    menu_actions(widget, monkeypatch)["Start 5-minute break"].trigger()
+    assert widget.state.break_left == main.BREAK_SECONDS
+    assert widget._finished is None           # no new pot
+    actions = menu_actions(widget, monkeypatch)
+    assert "Start 5-minute break" not in actions and "Pause growth" not in actions
+    actions["End break"].trigger()
+    assert widget.state.break_left is None
+
+
+def test_starting_growth_during_a_break_ends_it(widget, monkeypatch):
+    menu_actions(widget, monkeypatch)["Start 5-minute break"].trigger()
+    menu_actions(widget, monkeypatch)["Start growth"].trigger()
+    assert widget.state.break_left is None and widget.state.started
+
+
+def tick(widget, seconds):
+    widget._last -= seconds   # pretend this much time has passed
+    widget._tick()
+
+
+def end_break(widget, progress):
+    widget.state.restart()
+    widget.state.progress = progress
+    widget.state.start_break()
+    widget.state.break_left = 0.5
+    tick(widget, 1.0)
+    assert widget._wake_t == 0.0 and widget._confetti is None
+
+
+def test_plant_keeps_hopping_until_a_new_session(widget):
+    end_break(widget, 1.0)
+    starts = 0
+    for _ in range(100):
+        widget.state.acknowledge()            # what hovering does
+        tick(widget, 1.0)
+        starts += widget._wake_t == 0.0
+    assert starts == 100 // 6                 # every 6 s
+    assert widget._confetti is None
+    widget._restart()
+    for _ in range(5):
+        tick(widget, 1.0)
+    assert widget._wake_t is None and not widget.state.break_over
+
+
+def test_a_click_stops_the_hopping_in_the_middle_of_a_session(widget):
+    end_break(widget, 0.5)
+    tick(widget, 0.5)
+    QTest.mousePress(widget, main.Qt.MouseButton.LeftButton)
+    QTest.mouseRelease(widget, main.Qt.MouseButton.LeftButton)
+    assert not widget.state.break_over
+    tick(widget, 0.5)
+    assert widget._wake_t > 0.0               # the movement isn't cut short
+    tick(widget, 1.0)
+    assert widget._wake_t is None
+
+
+def test_starting_growth_stops_the_hopping(widget):
+    widget.state.break_over = True            # a break taken before the first session
+    widget._toggle_pause()
+    assert not widget.state.break_over
+
+
+def test_hops_start_and_end_on_the_ground():
+    for t in (None, 0.0, main.HOP_S, main.WAKE_S, main.WAKE_S + 1):
+        assert main.hop_pose(t) == pytest.approx((0.0, 0.0), abs=1e-9)
+    assert main.hop_pose(main.HOP_S / 2) == pytest.approx((1.0, -1.0))
+    assert main.hop_pose(main.HOP_S * 1.5) == pytest.approx((1.0, 1.0))
+
+
+def test_faster_frames_only_while_hopping(widget):
+    end_break(widget, 1.0)
+    assert widget._tick_timer.interval() == 1000 // main.HOP_FPS
+    tick(widget, 1.0)
+    tick(widget, 1.0)
+    assert widget._wake_t > main.WAKE_S and widget._tick_timer.interval() == 1000 // main.FPS
