@@ -446,8 +446,13 @@ PLANT_S = 2.6                     # total length in seconds
 SEED_FALL_S, SEED_DROP_PX = 0.55, 80   # the seed falls this many design pixels in this long
 CAN_IN, POUR_FROM, POUR_TO, CAN_OUT = 0.5, 0.95, 2.0, 2.6   # can: fades in, pours, fades out (s)
 STREAMS, DROPS, DROP_GAP_S, DROP_FALL_S = 5, 7, 0.14, 0.35   # rose sprays STREAMS streams of DROPS drops each
-# After a break the plant stretches for WAKE_S seconds, again every WAKE_EVERY_S, until the user is back at work.
-WAKE_S, WAKE_EVERY_S = 2.8, 9.0
+# After a break the whole plant hops, pot and all, leaning left and right in turn. It repeats every WAKE_EVERY_S
+# seconds until the user is back at work. Quick and big, to be noticed from the corner of the eye.
+HOPS, HOP_S = 3, 0.5
+WAKE_S, WAKE_EVERY_S = HOPS * HOP_S, 6.0
+HOP_PX = 76                       # height in design pixels: it just fits in the window
+HOP_LEAN_LEFT, HOP_LEAN_RIGHT = 7, 11   # degrees; the window has less room on the left
+HOP_FPS = 40                      # quick movement needs more frames than the slow sway
 C_CAN, C_CAN_DARK, C_DROP = QColor(96, 140, 176), QColor(66, 104, 138), QColor(150, 200, 236)
 
 # One entry per leaf, drawn back to front:
@@ -471,9 +476,12 @@ SLIT_X = tuple(x + 0.10 for x in VEIN_X)
 SLIT_LEN = (1.0, 0.95, 0.80)
 
 
-def wake_stretch(t):
-    """How far the plant stretches t seconds after a break: a small dip, then up (1) and back to 0."""
-    return -0.35 * smooth(t, 0.0, 0.5) + 1.35 * smooth(t, 0.4, 1.4) - smooth(t, 1.6, WAKE_S)
+def hop_pose(t):
+    """(height 0..1, lean -1..1) of the plant t seconds into its hops; None = not hopping."""
+    if t is None or t >= WAKE_S:
+        return 0.0, 0.0
+    x = t / HOP_S
+    return 1.0 - (2.0 * (x % 1.0) - 1.0) ** 2, -math.sin(math.pi * x)
 
 
 def slit_shape(x0, side, length, depth, angle):
@@ -569,7 +577,7 @@ class PlantWidget(QWidget):
         self._confetti_thrown = 0                # confetti particles thrown so far in this cue
         self._fireworks_fired = 0                # how many of CUE_FIREWORKS have gone off
         self._plant_t = None                     # seconds into the planting animation (None = off)
-        self._wake_t = None                      # seconds into the stretch after a break (None = off)
+        self._wake_t = None                      # seconds since the hops after a break began (None = off)
         self._confetti = None
         self._finished = None                    # FinishedRow, created with the second session
         self._timer_font = QFont()
@@ -664,11 +672,15 @@ class PlantWidget(QWidget):
         if self._wake_t is not None:
             self._wake_t += dt
             if self._wake_t >= (WAKE_EVERY_S if self.state.break_over else WAKE_S):
-                self._wake_t = None   # a stretch that has begun is always finished
+                self._wake_t = None   # hops that have begun are always finished
         if self._plant_t is None:   # growth and the timer wait until the watering has finished
             self.state.update(dt, self.idle_s)
         if self.state.break_over and self._wake_t is None:
             self._wake_t = 0.0
+        hopping = self._wake_t is not None and self._wake_t < WAKE_S
+        interval = 1000 // (HOP_FPS if hopping else FPS)
+        if self._tick_timer.interval() != interval:
+            self._tick_timer.setInterval(interval)
         # Wilted plants sway slower; phase is integrated so the change is seamless.
         self.phase += dt * lerp(1.3, 0.5, self._wilt_eased())
         self._tick_cue(dt)
@@ -884,18 +896,18 @@ class PlantWidget(QWidget):
         sway = (math.sin(self.phase + off) + 0.4 * math.sin(self.phase * 0.63 + off * 1.7)) \
             * lerp(1.0, 0.35, w)
 
-        stretch = 0.0 if self._wake_t is None else wake_stretch(self._wake_t)
+        lift = hop_pose(self._wake_t)[0]   # the leaves flap up with every hop
 
         # Petiole: grows first, then bows over toward the outside when wilted.
-        length = plen * smooth(u, 0.0, 0.7) * (1 - 0.18 * w) * (1 + 0.10 * stretch)
-        theta = math.radians((lean + side * w * 70) * (1 - 0.22 * stretch))
+        length = plen * smooth(u, 0.0, 0.7) * (1 - 0.18 * w)
+        theta = math.radians((lean + side * w * 70) * (1 - 0.22 * lift))
         ctrl_a = theta * 0.35                                # arch: rises, then curves out
         attach = QPointF(base.x() + length * math.sin(theta) + sway * length * 0.06,
                          base.y() - length * math.cos(theta) + w * length * 0.15)
         # Leaf size/angle: starts as a rolled-up spear (narrow), unfurls, then splits.
         size_now = size * (0.06 + 0.94 * smooth(u, 0.2, 1.0))
         width = (0.15 + 0.85 * smooth(u, 0.4, 1.0)) * (1 - 0.35 * w)   # wilt curls it inward
-        alpha = lerp(90 - 0.6 * lean - (12 if lean == 0 else 0), 90, w * 0.7) + sway * 4 - side * 16 * stretch   # leaves lift
+        alpha = lerp(90 - 0.6 * lean - (12 if lean == 0 else 0), 90, w * 0.7) + sway * 4 - side * 16 * lift
         a = math.radians(alpha)
         ca, sa = math.cos(a), math.sin(a)
         ext = [(1.0, 0.0), (0.3, 0.82 * width), (0.3, -0.82 * width),
@@ -1030,6 +1042,11 @@ class PlantWidget(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.scale(SCALE, SCALE)   # the plant is drawn in the 300x330 design units
+        height, lean = hop_pose(self._wake_t)
+        if height:
+            p.translate(WIN_W / 2, WIN_H - height * HOP_PX)   # turn around the foot of the pot
+            p.rotate(lean * (HOP_LEAN_LEFT if lean < 0 else HOP_LEAN_RIGHT))
+            p.translate(-WIN_W / 2, -WIN_H)
         pts = self._draw_plant(p, self.state.progress, self._wilt_eased())
         if self._plant_t is not None:
             self._draw_planting(p, WIN_W / 2, WIN_H - POT_H + 3)
@@ -1080,6 +1097,9 @@ class PlantWidget(QWidget):
             cx = WIN_W / 2
             area = QRectF((cx - 20) * SCALE, (pot_top - 105) * SCALE, 140 * SCALE, 105 * SCALE)
             need = need.united(area.toAlignedRect()).intersected(self.rect())
+        if self._wake_t is not None and self._wake_t < WAKE_S:   # room for the hops
+            side = round(35 * SCALE)
+            need = need.adjusted(-side, -round((HOP_PX + 20) * SCALE), side, 0).intersected(self.rect())
         cur = self._mask_rect
         slack = 40
         if (not cur.contains(need)) or cur.width() > need.width() + slack \

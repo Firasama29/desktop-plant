@@ -167,14 +167,14 @@ def end_break(widget, progress):
     assert widget._wake_t == 0.0 and widget._confetti is None
 
 
-def test_plant_keeps_stretching_until_a_new_session(widget):
+def test_plant_keeps_hopping_until_a_new_session(widget):
     end_break(widget, 1.0)
     starts = 0
     for _ in range(100):
         widget.state.acknowledge()            # what hovering does
         tick(widget, 1.0)
         starts += widget._wake_t == 0.0
-    assert starts == 11                       # every 9 s
+    assert starts == 100 // 6                 # every 6 s
     assert widget._confetti is None
     widget._restart()
     for _ in range(5):
@@ -182,24 +182,34 @@ def test_plant_keeps_stretching_until_a_new_session(widget):
     assert widget._wake_t is None and not widget.state.break_over
 
 
-def test_a_click_stops_the_stretching_in_the_middle_of_a_session(widget):
+def test_a_click_stops_the_hopping_in_the_middle_of_a_session(widget):
     end_break(widget, 0.5)
-    tick(widget, 1.0)
+    tick(widget, 0.5)
     QTest.mousePress(widget, main.Qt.MouseButton.LeftButton)
     QTest.mouseRelease(widget, main.Qt.MouseButton.LeftButton)
     assert not widget.state.break_over
-    tick(widget, 1.0)
+    tick(widget, 0.5)
     assert widget._wake_t > 0.0               # the movement isn't cut short
     tick(widget, 1.0)
     assert widget._wake_t is None
 
 
-def test_starting_growth_stops_the_stretching(widget):
+def test_starting_growth_stops_the_hopping(widget):
     widget.state.break_over = True            # a break taken before the first session
     widget._toggle_pause()
     assert not widget.state.break_over
 
 
-def test_the_stretch_starts_and_ends_in_the_normal_pose():
-    assert main.wake_stretch(0.0) == 0.0
-    assert main.wake_stretch(main.WAKE_S) == pytest.approx(0.0)
+def test_hops_start_and_end_on_the_ground():
+    for t in (None, 0.0, main.HOP_S, main.WAKE_S, main.WAKE_S + 1):
+        assert main.hop_pose(t) == pytest.approx((0.0, 0.0), abs=1e-9)
+    assert main.hop_pose(main.HOP_S / 2) == pytest.approx((1.0, -1.0))
+    assert main.hop_pose(main.HOP_S * 1.5) == pytest.approx((1.0, 1.0))
+
+
+def test_faster_frames_only_while_hopping(widget):
+    end_break(widget, 1.0)
+    assert widget._tick_timer.interval() == 1000 // main.HOP_FPS
+    tick(widget, 1.0)
+    tick(widget, 1.0)
+    assert widget._wake_t > main.WAKE_S and widget._tick_timer.interval() == 1000 // main.FPS
