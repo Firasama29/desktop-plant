@@ -5,6 +5,7 @@ Classes
   PlantState   - growth / wilt model and persistence (no Qt, no drawing)
   IdleMonitor  - system-wide idle time on X11 (XScreenSaver ext, xprintidle fallback)
   PlantWidget  - frameless, click-through window that draws and controls the plant
+  FinishedRow  - small still copies of the finished plants, beside the growing one
 """
 import json
 import math
@@ -374,6 +375,14 @@ CUE_FIREWORKS = (                     # (seconds after the end, x and y from the
     (0.4, -110, -170, QColor(255, 196, 64)),
     (1.6, 115, -200, QColor(255, 110, 160)),
     (2.8, -10, -220, QColor(110, 200, 255)))
+# Finished plants: each new session shrinks the current plant and stands it beside the new pot.
+MINI = 0.35                       # their size relative to the growing plant; the spacing below follows it
+MINI_W, MINI_H = round(VIEW_W * MINI), round(VIEW_H * MINI)
+MINI_STEP = round(208 * MINI)     # pixels from one finished pot to the next (their leaves just clear)
+# Growing pot's centre to the nearest small pot's: its leaves just clear the pot, or the timer on the right.
+MINI_GAP_LEFT = round(POT_W * SCALE / 2) + MINI_STEP // 2 + 2
+MINI_GAP_RIGHT = MINI_GAP_LEFT + 50
+MAX_FINISHED = 4                  # the oldest makes room beyond this
 MASK_MARGIN = 14   # slack around the leaves in the input mask
 # Planting animation (Start / Restart): a seed drops into the pot, a small watering can tilts in from the right,
 # sprays drops onto the soil, then fades away. Growth and the timer start once it has finished.
@@ -437,6 +446,52 @@ C_RIB = QColor(168, 226, 160)
 C_POT, C_POT_RIM, C_SOIL = QColor(196, 106, 64), QColor(168, 84, 48), QColor(84, 56, 38)
 
 
+class FinishedRow(QWidget):
+    """The plants of earlier sessions, small and still, in a row beside the growing one.
+
+    A separate transparent, click-through window. Each plant is a picture taken once, and nothing
+    here runs on a timer, so the row costs no CPU while the growing plant animates.
+    """
+
+    def __init__(self, plant):
+        # Being a child window of the plant, it is minimised and closed together with it.
+        super().__init__(plant, Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool |
+                         Qt.WindowType.WindowStaysOnTopHint |
+                         Qt.WindowType.WindowTransparentForInput |
+                         Qt.WindowType.WindowDoesNotAcceptFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.pots = []            # pictures of the finished plants, oldest first
+        self.on_left = True
+
+    def add(self, picture):
+        self.pots = (self.pots + [picture])[-MAX_FINISHED:]
+        self.setFixedSize((len(self.pots) - 1) * MINI_STEP + MINI_W, MINI_H)
+        self.follow()
+        self.update()
+        self.show()
+
+    def follow(self):
+        """Stand left of the growing plant, or right of its timer if the left side is off the screen."""
+        # Measured from the pot, not the plant's window, which is mostly empty around a young plant.
+        plant = self.parentWidget().geometry()
+        pot_x = plant.x() + VIEW_W // 2
+        left_x = pot_x - MINI_GAP_LEFT + MINI_W // 2 - self.width()
+        on_left = left_x >= self.parentWidget().screen().availableGeometry().x()
+        if on_left != self.on_left:
+            self.on_left = on_left
+            self.update()
+        self.move(left_x if on_left else pot_x + MINI_GAP_RIGHT - MINI_W // 2,
+                  plant.y() + plant.height() - self.height())
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        for i, picture in enumerate(self.pots):   # the oldest stands next to the growing plant
+            slot = len(self.pots) - 1 - i if self.on_left else i
+            p.drawPixmap(slot * MINI_STEP, 0, picture)
+        p.end()
+
+
 class PlantWidget(QWidget):
     def __init__(self, state, monitor):
         super().__init__()
@@ -452,6 +507,7 @@ class PlantWidget(QWidget):
         self._fireworks_fired = 0                # how many of CUE_FIREWORKS have gone off
         self._plant_t = None                     # seconds into the planting animation (None = off)
         self._confetti = None
+        self._finished = None                    # FinishedRow, created with the second session
         self._timer_font = QFont()
         self._timer_font.setPixelSize(TIMER_PX)
         self._timer_font.setWeight(QFont.Weight.DemiBold)
@@ -497,6 +553,11 @@ class PlantWidget(QWidget):
         """The dock's Quit (and Alt+F4) close the window; closing the only window quits."""
         QApplication.quit()
         e.accept()
+
+    def moveEvent(self, e):
+        super().moveEvent(e)
+        if self._finished is not None:
+            self._finished.follow()
 
     # ------------------------------------------------------------- dragging --
     def enterEvent(self, e):
@@ -856,15 +917,10 @@ class PlantWidget(QWidget):
     def _play_planting(self):
         self._plant_t = 0.0
 
-    def paintEvent(self, _):
-        g, w = self.state.progress, self._wilt_eased()
+    def _draw_plant(self, p, g, w):
+        """The potted plant at growth g and wilt w, in design units. Returns points for the input mask."""
         cx, pot_top = WIN_W / 2, WIN_H - POT_H
         soil_y = pot_top + 3
-
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.scale(SCALE, SCALE)   # everything below is in the 300x330 design units
-
         # Soil mound, then a seed that sinks out of sight as the sprout appears.
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(C_SOIL)
@@ -882,8 +938,28 @@ class PlantWidget(QWidget):
         for i, spec in enumerate(LEAVES):
             pts += self._draw_leaf(p, QPointF(cx + spec[4] * 0.08, soil_y), spec, g, w, i)
         self._draw_pot(p, cx, pot_top)
+        return pts
+
+    def _finished_picture(self):
+        """A small still picture of the plant as it looks now."""
+        dpr = self.devicePixelRatioF()
+        pm = QPixmap(math.ceil(MINI_W * dpr), math.ceil(MINI_H * dpr))
+        pm.setDevicePixelRatio(dpr)
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.scale(MINI_W / WIN_W, MINI_H / WIN_H)
+        self._draw_plant(p, self.state.progress, self._wilt_eased())
+        p.end()
+        return pm
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.scale(SCALE, SCALE)   # the plant is drawn in the 300x330 design units
+        pts = self._draw_plant(p, self.state.progress, self._wilt_eased())
         if self._plant_t is not None:
-            self._draw_planting(p, cx, soil_y)
+            self._draw_planting(p, WIN_W / 2, WIN_H - POT_H + 3)
         self._draw_timer(p)
         p.end()
         self._pts = pts  # used by the tick to keep the input mask in sync
@@ -975,7 +1051,7 @@ class PlantWidget(QWidget):
             label = "Resume growth" if self.state.paused else "Pause growth"
         menu.addAction(label, self._toggle_pause)
         if self.state.started:   # nothing to restart before the first Start
-            menu.addAction("Restart growth", self._restart)
+            menu.addAction("Start new session", self._restart)
         menu.addSeparator()
         menu.addAction("Quit", QApplication.quit)
         menu.exec(e.globalPos())
@@ -988,6 +1064,11 @@ class PlantWidget(QWidget):
             self.state.paused = not self.state.paused
 
     def _restart(self):
+        """Plant a seed in a new pot. The plant so far is kept, small, beside it."""
+        if self.state.progress > 0.0:   # a seed still being watered just starts over
+            if self._finished is None:
+                self._finished = FinishedRow(self)
+            self._finished.add(self._finished_picture())
         self.state.restart()
         self._play_planting()
 
