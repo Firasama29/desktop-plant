@@ -288,8 +288,20 @@ def test_break_lasts_five_minutes_and_holds_the_plant(running):
     assert running.break_left is None and running.break_over
     assert not running.done_pending           # the confetti is only for a finished session
     assert running.timer_text == "Break\nover"
-    running.acknowledge()
+    running.acknowledge_break()
     assert running.timer_text == running.time_left_clock == "09:00"
+
+
+def test_break_over_stays_until_a_session_is_started(running):
+    running.progress = 1.0
+    running.start_break()
+    running.update(300, 0)
+    running.acknowledge()                     # hovering
+    running.acknowledge_break()               # clicking
+    running.update(3600, 0)
+    assert running.break_over and "Start new session" in running.status
+    running.restart()
+    assert not running.break_over
 
 
 def test_idle_time_during_a_break_does_not_wilt_the_plant_afterwards(running):

@@ -116,7 +116,7 @@ class PlantState:
         self.done_pending = False   # growth just finished and the user hasn't noticed yet (not saved)
         self.break_s = BREAK_SECONDS
         self.break_left = None      # seconds left of the break, None = no break (not saved)
-        self.break_over = False     # a break just ended and the user hasn't noticed yet (not saved)
+        self.break_over = False     # a break ended and the user hasn't got back to work yet (not saved)
         self._since_break = math.inf   # idle time from before the end of a break doesn't count
         self.pos = None       # (x, y) of the window if the user dragged it, else None
 
@@ -144,9 +144,11 @@ class PlantState:
             self.progress = clamp(self.progress + dt / (self.period_min * 60.0))
             if was_growing and self.progress >= 1.0:
                 self.done_pending = True
+                self.break_over = False   # the session went on and finished: old news
 
     def start_break(self):
         self.acknowledge()
+        self.break_over = False
         self.break_left = self.break_s
 
     def end_break(self):
@@ -160,10 +162,17 @@ class PlantState:
         self.progress = 0.0
         self.wilt = 0.0
         self.acknowledge()
+        self.break_over = False
 
     def acknowledge(self):
-        """The user has seen that the period or break ended: stop showing it."""
-        self.done_pending = self.break_over = False
+        """The user has seen that the period ended: stop showing the finish cue."""
+        self.done_pending = False
+
+    def acknowledge_break(self):
+        """Back to work in the session the break interrupted. Without one (seed or fully grown
+        plant), "Break over" stays until a session is started."""
+        if self.started and self.progress < 1.0:
+            self.break_over = False
 
     def set_period(self, minutes):
         self.period_min = bounded(minutes, MIN_PERIOD_MIN, MAX_PERIOD_MIN, self.period_min)
@@ -198,6 +207,8 @@ class PlantState:
     def status(self):
         if not self.started:
             return "Not started (right-click -> Start growth)"
+        if self.break_over and self.progress >= 1.0:
+            return "Break over (right-click -> Start new session)"
         if self.paused:
             return "Paused"
         if self.idle:
@@ -435,7 +446,8 @@ PLANT_S = 2.6                     # total length in seconds
 SEED_FALL_S, SEED_DROP_PX = 0.55, 80   # the seed falls this many design pixels in this long
 CAN_IN, POUR_FROM, POUR_TO, CAN_OUT = 0.5, 0.95, 2.0, 2.6   # can: fades in, pours, fades out (s)
 STREAMS, DROPS, DROP_GAP_S, DROP_FALL_S = 5, 7, 0.14, 0.35   # rose sprays STREAMS streams of DROPS drops each
-WAKE_S = 2.8   # end of a break: the plant stretches once, this long in seconds, then settles
+# After a break the plant stretches for WAKE_S seconds, again every WAKE_EVERY_S, until the user is back at work.
+WAKE_S, WAKE_EVERY_S = 2.8, 9.0
 C_CAN, C_CAN_DARK, C_DROP = QColor(96, 140, 176), QColor(66, 104, 138), QColor(150, 200, 236)
 
 # One entry per leaf, drawn back to front:
@@ -619,6 +631,7 @@ class PlantWidget(QWidget):
     def mousePressEvent(self, e):
         if e.button() == Qt.MouseButton.LeftButton:
             self.state.acknowledge()
+            self.state.acknowledge_break()
             self._drag_offset = e.globalPosition().toPoint() - self.pos()
             self._drag_origin = self.pos()
             self.setCursor(Qt.CursorShape.ClosedHandCursor)
@@ -650,12 +663,11 @@ class PlantWidget(QWidget):
             dt = 0.0
         if self._wake_t is not None:
             self._wake_t += dt
-            if self._wake_t >= WAKE_S:
-                self._wake_t = None
-        break_was_over = self.state.break_over
+            if self._wake_t >= (WAKE_EVERY_S if self.state.break_over else WAKE_S):
+                self._wake_t = None   # a stretch that has begun is always finished
         if self._plant_t is None:   # growth and the timer wait until the watering has finished
             self.state.update(dt, self.idle_s)
-        if self.state.break_over and not break_was_over:
+        if self.state.break_over and self._wake_t is None:
             self._wake_t = 0.0
         # Wilted plants sway slower; phase is integrated so the change is seamless.
         self.phase += dt * lerp(1.3, 0.5, self._wilt_eased())
@@ -1132,6 +1144,7 @@ class PlantWidget(QWidget):
             self._play_planting()
         else:
             self.state.paused = not self.state.paused
+        self.state.acknowledge_break()
 
     def _restart(self):
         """Plant a seed in a new pot. The plant so far is kept, small, beside it."""

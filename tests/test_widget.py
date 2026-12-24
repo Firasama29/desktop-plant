@@ -5,6 +5,7 @@ import os
 import pytest
 
 from PyQt6.QtGui import QContextMenuEvent
+from PyQt6.QtTest import QTest
 
 import main
 
@@ -157,19 +158,46 @@ def tick(widget, seconds):
     widget._tick()
 
 
-def test_plant_stretches_once_when_a_break_ends(widget):
+def end_break(widget, progress):
     widget.state.restart()
+    widget.state.progress = progress
     widget.state.start_break()
     widget.state.break_left = 0.5
     tick(widget, 1.0)
     assert widget._wake_t == 0.0 and widget._confetti is None
-    widget.state.acknowledge()                # noticing it doesn't cut the movement short
-    tick(widget, 1.5)
-    assert widget._wake_t > 0.0
-    tick(widget, 1.5)
-    assert widget._wake_t is None
+
+
+def test_plant_keeps_stretching_until_a_new_session(widget):
+    end_break(widget, 1.0)
+    starts = 0
+    for _ in range(100):
+        widget.state.acknowledge()            # what hovering does
+        tick(widget, 1.0)
+        starts += widget._wake_t == 0.0
+    assert starts == 11                       # every 9 s
+    assert widget._confetti is None
+    widget._restart()
+    for _ in range(5):
+        tick(widget, 1.0)
+    assert widget._wake_t is None and not widget.state.break_over
+
+
+def test_a_click_stops_the_stretching_in_the_middle_of_a_session(widget):
+    end_break(widget, 0.5)
     tick(widget, 1.0)
-    assert widget._wake_t is None and widget._confetti is None
+    QTest.mousePress(widget, main.Qt.MouseButton.LeftButton)
+    QTest.mouseRelease(widget, main.Qt.MouseButton.LeftButton)
+    assert not widget.state.break_over
+    tick(widget, 1.0)
+    assert widget._wake_t > 0.0               # the movement isn't cut short
+    tick(widget, 1.0)
+    assert widget._wake_t is None
+
+
+def test_starting_growth_stops_the_stretching(widget):
+    widget.state.break_over = True            # a break taken before the first session
+    widget._toggle_pause()
+    assert not widget.state.break_over
 
 
 def test_the_stretch_starts_and_ends_in_the_normal_pose():
