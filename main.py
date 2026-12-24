@@ -376,9 +376,12 @@ CUE_FIREWORKS = (                     # (seconds after the end, x and y from the
     (1.6, 115, -200, QColor(255, 110, 160)),
     (2.8, -10, -220, QColor(110, 200, 255)))
 # Finished plants: each new session shrinks the current plant and stands it beside the new pot.
-MINI = 0.5                        # their size relative to the growing plant
+MINI = 0.35                       # their size relative to the growing plant; the spacing below follows it
 MINI_W, MINI_H = round(VIEW_W * MINI), round(VIEW_H * MINI)
-MINI_STEP = 104                   # pixels from one finished pot to the next (their leaves just clear)
+MINI_STEP = round(208 * MINI)     # pixels from one finished pot to the next (their leaves just clear)
+# Growing pot's centre to the nearest small pot's: its leaves just clear the pot, or the timer on the right.
+MINI_GAP_LEFT = round(POT_W * SCALE / 2) + MINI_STEP // 2 + 2
+MINI_GAP_RIGHT = MINI_GAP_LEFT + 50
 MAX_FINISHED = 4                  # the oldest makes room beyond this
 MASK_MARGIN = 14   # slack around the leaves in the input mask
 # Planting animation (Start / Restart): a seed drops into the pot, a small watering can tilts in from the right,
@@ -470,12 +473,15 @@ class FinishedRow(QWidget):
 
     def follow(self):
         """Stand left of the growing plant, or right of its timer if the left side is off the screen."""
+        # Measured from the pot, not the plant's window, which is mostly empty around a young plant.
         plant = self.parentWidget().geometry()
-        on_left = plant.x() - self.width() >= self.parentWidget().screen().availableGeometry().x()
+        pot_x = plant.x() + VIEW_W // 2
+        left_x = pot_x - MINI_GAP_LEFT + MINI_W // 2 - self.width()
+        on_left = left_x >= self.parentWidget().screen().availableGeometry().x()
         if on_left != self.on_left:
             self.on_left = on_left
             self.update()
-        self.move(plant.x() - self.width() if on_left else plant.x() + plant.width(),
+        self.move(left_x if on_left else pot_x + MINI_GAP_RIGHT - MINI_W // 2,
                   plant.y() + plant.height() - self.height())
 
     def paintEvent(self, _):

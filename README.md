@@ -30,12 +30,12 @@ When the growth period ends, the plant throws a non-stop stream of multicolour p
 3.5 s that flutters down, while three small fireworks go off above it (about 6 s in total). No sound.
 
 ## A new pot each session
-Right-click -> "Start new session" plants a seed in a new pot, at any time. The current plant shrinks to half
-size, at whatever stage it has reached, and stands to the left of the new pot (to the right if there is no
+Right-click -> "Start new session" plants a seed in a new pot, at any time. The current plant shrinks to about
+a third of its size, at whatever stage it has reached, and stands to the left of the new pot (to the right if there is no
 room on the left). The last 4 plants are kept. They are still pictures, so they use next to no CPU, and they
 are cleared when you quit.
 
-![Three small finished plants beside the one that is growing](docs/finished-row.png)
+![Three small finished plants beside the growing one, as a seed, half grown and fully grown](docs/finished-row.png)
 
 ## Timer
 A small countdown (`MM:SS`, or `H:MM:SS` over an hour) sits to the right of the pot, showing the time left

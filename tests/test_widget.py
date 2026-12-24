@@ -72,13 +72,20 @@ def finish_and_restart(widget, times=1):
         widget._restart()
 
 
+def pot_distance(widget):
+    """Pixels from the growing pot's centre to the nearest small pot's centre (negative = left)."""
+    row = widget._finished
+    nearest = row.width() - main.MINI_W // 2 if row.on_left else main.MINI_W // 2
+    return row.x() + nearest - (widget.x() + main.VIEW_W // 2)
+
+
 def test_new_session_keeps_the_finished_plant_beside_the_new_pot(widget):
     widget.move(500, 300)
     finish_and_restart(widget)
     row = widget._finished
     assert len(row.pots) == 1 and row.isVisible()
     assert widget.state.progress == 0.0 and widget._plant_t is not None
-    assert row.geometry().right() < widget.x()
+    assert pot_distance(widget) == -main.MINI_GAP_LEFT
     assert row.geometry().bottom() == widget.geometry().bottom()
 
 
@@ -105,9 +112,10 @@ def test_finished_plants_follow_a_drag_and_switch_sides_at_the_screen_edge(widge
     finish_and_restart(widget)
     row = widget._finished
     widget.move(450, 250)
-    assert row.geometry().right() == widget.x() - 1
-    widget.move(0, 250)
-    assert row.x() == widget.geometry().right() + 1
+    assert pot_distance(widget) == -main.MINI_GAP_LEFT
+    widget.move(-60, 250)   # the pot itself is still on the screen
+    assert not row.on_left
+    assert pot_distance(widget) == main.MINI_GAP_RIGHT
 
 
 def test_the_finished_row_runs_no_timer(widget):
