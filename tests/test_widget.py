@@ -82,11 +82,13 @@ def test_new_session_keeps_the_finished_plant_beside_the_new_pot(widget):
     assert row.geometry().bottom() == widget.geometry().bottom()
 
 
-def test_restarting_an_unfinished_plant_adds_no_pot(widget):
+def test_restarting_an_unfinished_plant_also_adds_a_pot(widget):
     widget.state.progress = 0.6
     widget._restart()
-    assert widget._finished is None
+    assert len(widget._finished.pots) == 1
     assert widget.state.progress == 0.0
+    widget._restart()   # still a seed being watered: nothing to keep yet
+    assert len(widget._finished.pots) == 1
 
 
 def test_only_the_latest_finished_plants_are_kept(widget):

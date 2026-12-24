@@ -375,7 +375,7 @@ CUE_FIREWORKS = (                     # (seconds after the end, x and y from the
     (0.4, -110, -170, QColor(255, 196, 64)),
     (1.6, 115, -200, QColor(255, 110, 160)),
     (2.8, -10, -220, QColor(110, 200, 255)))
-# Finished plants: each new session shrinks the grown plant and stands it beside the new pot.
+# Finished plants: each new session shrinks the current plant and stands it beside the new pot.
 MINI = 0.5                        # their size relative to the growing plant
 MINI_W, MINI_H = round(VIEW_W * MINI), round(VIEW_H * MINI)
 MINI_STEP = 104                   # pixels from one finished pot to the next (their leaves just clear)
@@ -444,7 +444,7 @@ C_POT, C_POT_RIM, C_SOIL = QColor(196, 106, 64), QColor(168, 84, 48), QColor(84,
 
 
 class FinishedRow(QWidget):
-    """The finished plants, small and still, in a row beside the growing one.
+    """The plants of earlier sessions, small and still, in a row beside the growing one.
 
     A separate transparent, click-through window. Each plant is a picture taken once, and nothing
     here runs on a timer, so the row costs no CPU while the growing plant animates.
@@ -501,7 +501,7 @@ class PlantWidget(QWidget):
         self._fireworks_fired = 0                # how many of CUE_FIREWORKS have gone off
         self._plant_t = None                     # seconds into the planting animation (None = off)
         self._confetti = None
-        self._finished = None                    # FinishedRow, created with the first finished plant
+        self._finished = None                    # FinishedRow, created with the second session
         self._timer_font = QFont()
         self._timer_font.setPixelSize(TIMER_PX)
         self._timer_font.setWeight(QFont.Weight.DemiBold)
@@ -935,7 +935,7 @@ class PlantWidget(QWidget):
         return pts
 
     def _finished_picture(self):
-        """A small still picture of the fully grown, healthy plant."""
+        """A small still picture of the plant as it looks now."""
         dpr = self.devicePixelRatioF()
         pm = QPixmap(math.ceil(MINI_W * dpr), math.ceil(MINI_H * dpr))
         pm.setDevicePixelRatio(dpr)
@@ -943,7 +943,7 @@ class PlantWidget(QWidget):
         p = QPainter(pm)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.scale(MINI_W / WIN_W, MINI_H / WIN_H)
-        self._draw_plant(p, 1.0, 0.0)
+        self._draw_plant(p, self.state.progress, self._wilt_eased())
         p.end()
         return pm
 
@@ -1045,8 +1045,7 @@ class PlantWidget(QWidget):
             label = "Resume growth" if self.state.paused else "Pause growth"
         menu.addAction(label, self._toggle_pause)
         if self.state.started:   # nothing to restart before the first Start
-            menu.addAction("Start new session" if self.state.progress >= 1.0 else "Restart growth",
-                           self._restart)
+            menu.addAction("Start new session", self._restart)
         menu.addSeparator()
         menu.addAction("Quit", QApplication.quit)
         menu.exec(e.globalPos())
@@ -1059,8 +1058,8 @@ class PlantWidget(QWidget):
             self.state.paused = not self.state.paused
 
     def _restart(self):
-        """Plant a new seed. A fully grown plant is kept, small, beside the new pot."""
-        if self.state.progress >= 1.0:
+        """Plant a seed in a new pot. The plant so far is kept, small, beside it."""
+        if self.state.progress > 0.0:   # a seed still being watered just starts over
             if self._finished is None:
                 self._finished = FinishedRow(self)
             self._finished.add(self._finished_picture())
