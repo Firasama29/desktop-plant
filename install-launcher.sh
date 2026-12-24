@@ -38,5 +38,10 @@ if [ -e "$AUTOSTART/desktop-plant.desktop" ]; then
 fi
 rm -f "$DATA/applications/desktop-plant.desktop" "$DATA"/icons/hicolor/*/apps/desktop-plant.png
 
+# A running GNOME Shell only looks for new icons when this folder's own timestamp changes.
+if [ -e "$DATA/icons/hicolor/icon-theme.cache" ]; then
+  gtk-update-icon-cache -f -t "$DATA/icons/hicolor" 2>/dev/null || true
+fi
+touch "$DATA/icons/hicolor"
 update-desktop-database "$DATA/applications" 2>/dev/null || true
 echo "Installed. Open the app grid (or press Super) and look for \"Plantoro\"."
