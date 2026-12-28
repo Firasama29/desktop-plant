@@ -28,7 +28,7 @@ if _wayland and os.environ.get("QT_QPA_PLATFORM") != "xcb":
           "Idle detection and window positioning may be limited.", file=sys.stderr)
 
 from PyQt6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QTimer
-from PyQt6.QtGui import (QColor, QFont, QGuiApplication, QPainter, QPainterPath, QPen,
+from PyQt6.QtGui import (QColor, QFont, QFontMetricsF, QGuiApplication, QImage, QPainter, QPainterPath, QPen,
                          QPixmap, QRegion, QTransform)
 from PyQt6.QtWidgets import QApplication, QInputDialog, QMenu, QToolTip, QWidget
 
@@ -425,8 +425,14 @@ WIN_W, WIN_H = 300, 330
 POT_W, POT_H = 80, 46
 SCALE = 0.75
 VIEW_W, VIEW_H = round(WIN_W * SCALE), round(WIN_H * SCALE)   # the plant's area in pixels
-TIMER_W = 66                      # extra room right of the plant for the timer (fits '24:00:00')
-TIMER_PX = 11                     # timer font size in pixels (the plant is ~248 px tall)
+TIMER_W = 66                      # extra room right of the plant's area
+TIMER_PX = 14                     # timer font size in pixels (the plant is ~248 px tall)
+TIMER_BOX_W = 80                  # the timer's own width (fits '24:00:00' in a wide font)
+TIMER_OUTLINE = 1.5               # pixels of outline around the timer's letters, in the opposite colour
+C_TIMER_LIGHT, C_TIMER_DARK = QColor(255, 255, 255), QColor(20, 20, 20)
+# Brightness behind the timer (0..255) at which its letters change colour. Two limits, so that a
+# background in between doesn't make them flicker.
+TIMER_TO_DARK, TIMER_TO_LIGHT = 150, 110
 CONFETTI_S, CONFETTI_PER_S = 3.5, 35  # finish cue: one non-stop stream of confetti, this long and this dense
 CUE_FIREWORKS = (                     # (seconds after the end, x and y from the crown, colour)
     (0.4, -110, -170, QColor(255, 196, 64)),
@@ -438,7 +444,7 @@ MINI_W, MINI_H = round(VIEW_W * MINI), round(VIEW_H * MINI)
 MINI_STEP = round(208 * MINI)     # pixels from one finished pot to the next (their leaves just clear)
 # Growing pot's centre to the nearest small pot's: its leaves just clear the pot, or the timer on the right.
 MINI_GAP_LEFT = round(POT_W * SCALE / 2) + MINI_STEP // 2 + 2
-MINI_GAP_RIGHT = MINI_GAP_LEFT + 50
+MINI_GAP_RIGHT = MINI_GAP_LEFT + 68
 MAX_FINISHED = 4                  # the oldest makes room beyond this
 MASK_MARGIN = 14   # slack around the leaves in the input mask
 # Planting animation (Start / Restart): a seed drops into the pot, a small watering can tilts in from the right,
@@ -584,6 +590,8 @@ class PlantWidget(QWidget):
         self._timer_font = QFont()
         self._timer_font.setPixelSize(TIMER_PX)
         self._timer_font.setWeight(QFont.Weight.DemiBold)
+        self._timer_dark = False                 # dark letters, for a light background
+        self._timer_pic, self._timer_key = None, None   # the timer as last drawn, and what it shows
 
         # Frameless, transparent, always on top, never steals focus. Deliberately NOT a
         # Qt.Tool window: tool windows are skip-taskbar, so the dock would not see the
@@ -663,6 +671,7 @@ class PlantWidget(QWidget):
     # ------------------------------------------------------------- updating --
     def _poll_idle(self):
         self.idle_s = self.monitor.idle_seconds()
+        self._match_timer_to_background()
 
     def _tick(self):
         now = time.monotonic()
@@ -1057,24 +1066,76 @@ class PlantWidget(QWidget):
 
     @staticmethod
     def _timer_rect():
-        """Where the countdown is drawn, in window pixels (right of the pot, at pot height)."""
-        return QRectF(VIEW_W // 2 + POT_W * SCALE / 2 + 4, VIEW_H - POT_H * SCALE,
-                      TIMER_W - 6, POT_H * SCALE)
+        """Where the countdown is drawn, in whole window pixels (right of the pot, at pot height)."""
+        h = math.ceil(POT_H * SCALE)
+        return QRect(VIEW_W // 2 + round(POT_W * SCALE / 2) + 3, VIEW_H - h, TIMER_BOX_W, h)
+
+    def _timer_picture(self):
+        """The timer's text with its outline, drawn again only when something about it changes."""
+        dpr = self.devicePixelRatioF()
+        key = (self.state.timer_text, self._timer_dark, dpr)
+        if key != self._timer_key:
+            box = self._timer_rect()
+            pic = QImage(math.ceil(box.width() * dpr), math.ceil(box.height() * dpr),
+                         QImage.Format.Format_ARGB32_Premultiplied)
+            pic.setDevicePixelRatio(dpr)
+            pic.fill(Qt.GlobalColor.transparent)
+            lines = key[0].split("\n")
+            cap = QFontMetricsF(self._timer_font).capHeight()
+            step = TIMER_PX + 2
+            y = (box.height() + cap - step * (len(lines) - 1)) / 2   # centred on the letters' height
+            text = QPainterPath()
+            for i, line in enumerate(lines):
+                text.addText(QPointF(TIMER_OUTLINE + 1, y + i * step), self._timer_font, line)
+            ink, edge = (C_TIMER_DARK, C_TIMER_LIGHT) if self._timer_dark else (C_TIMER_LIGHT, C_TIMER_DARK)
+            p = QPainter(pic)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.strokePath(text, QPen(edge, 2 * TIMER_OUTLINE, Qt.PenStyle.SolidLine,
+                                    Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            p.fillPath(text, ink)
+            p.end()
+            self._timer_pic, self._timer_key = pic, key
+        return self._timer_pic
 
     def _draw_timer(self, p):
         """Small countdown to the right of the pot: dimmed while idle or paused, but not for a break."""
         s = self.state
-        text = s.timer_text
-        p.resetTransform()
-        p.setFont(self._timer_font)
-        box = self._timer_rect()
-        align = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
         on_break = s.break_left is not None or s.break_over
-        alpha = 120 if (s.idle or s.paused) and not on_break else 235
-        p.setPen(QColor(0, 0, 0, alpha // 2))            # soft shadow keeps it readable on any wallpaper
-        p.drawText(box.translated(1, 1), align, text)
-        p.setPen(QColor(255, 255, 255, alpha))
-        p.drawText(box, align, text)
+        p.resetTransform()
+        p.setOpacity(0.7 if (s.idle or s.paused) and not on_break else 1.0)
+        p.drawImage(self._timer_rect().topLeft(), self._timer_picture())
+
+    def _brightness_behind_timer(self):
+        """Typical brightness (0..255) of the screen around the timer's letters, None if unknown.
+
+        Only X11 lets an app see what is behind its window. The few pixels read are not kept.
+        """
+        if _wayland or QGuiApplication.platformName() != "xcb" or self._timer_pic is None:
+            return None
+        box = self._timer_rect().translated(self.pos())
+        screen = QGuiApplication.screenAt(box.center())
+        if screen is None:
+            return None
+        seen = box.intersected(screen.geometry())
+        at = seen.topLeft() - screen.geometry().topLeft()
+        grab = screen.grabWindow(0, at.x(), at.y(), seen.width(), seen.height()).toImage()
+        if grab.isNull():
+            return None
+        grey = grab.convertToFormat(QImage.Format.Format_Grayscale8)
+        dpr = self._timer_pic.devicePixelRatio()
+        dx, dy = (round(v * dpr) for v in (seen.x() - box.x(), seen.y() - box.y()))
+        letters = self._timer_pic.copy(dx, dy, grey.width(), grey.height()) \
+            .convertToFormat(QImage.Format.Format_Alpha8)
+        size = grey.sizeInBytes()   # both have one byte per pixel and the same row length
+        around = sorted(g for g, a in zip(grey.constBits().asstring(size),
+                                          letters.constBits().asstring(size)) if not a)
+        return around[len(around) // 2] if around else None
+
+    def _match_timer_to_background(self):
+        """Dark letters on a light background, light letters on a dark one."""
+        level = self._brightness_behind_timer()
+        if level is not None:
+            self._timer_dark = level > (TIMER_TO_LIGHT if self._timer_dark else TIMER_TO_DARK)
 
     # ------------------------------------------------------- click-through --
     def _update_mask(self, pts, pot_top):
@@ -1093,7 +1154,7 @@ class PlantWidget(QWidget):
         need = QRectF(need.x() * SCALE, need.y() * SCALE, need.width() * SCALE,
                       need.height() * SCALE).toAlignedRect().intersected(self.rect())
         # the mask is also the visible shape: the timer must be inside it
-        need = need.united(self._timer_rect().toAlignedRect()).intersected(self.rect())
+        need = need.united(self._timer_rect()).intersected(self.rect())
         if self._plant_t is not None:   # room for the falling seed and the watering can
             cx = WIN_W / 2
             area = QRectF((cx - 20) * SCALE, (pot_top - 105) * SCALE, 140 * SCALE, 105 * SCALE)

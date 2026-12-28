@@ -213,3 +213,34 @@ def test_faster_frames_only_while_hopping(widget):
     tick(widget, 1.0)
     tick(widget, 1.0)
     assert widget._wake_t > main.WAKE_S and widget._tick_timer.interval() == 1000 // main.FPS
+
+
+@pytest.mark.parametrize("family", ["", "DejaVu Sans"])   # DejaVu is a wide font
+def test_no_timer_text_is_clipped(widget, family):
+    if family:
+        widget._timer_font.setFamily(family)
+    for text in ("24:00:00", "00:00", "Break\n05:00", "Break\nover"):
+        widget._timer_key = None
+        with pytest.MonkeyPatch.context() as m:
+            m.setattr(type(widget.state), "timer_text", text)
+            pic = widget._timer_picture()
+        w, h = pic.width(), pic.height()
+        edge = [(x, y) for x in range(w) for y in (0, h - 1)] + [(x, y) for y in range(h) for x in (0, w - 1)]
+        assert all(pic.pixelColor(x, y).alpha() == 0 for x, y in edge), text
+
+
+def test_timer_is_the_opposite_of_the_background(widget, monkeypatch):
+    def dark_over(level):
+        monkeypatch.setattr(widget, "_brightness_behind_timer", lambda: level)
+        widget._poll_idle()
+        return widget._timer_dark
+    assert dark_over(255) and not dark_over(0)
+    assert not dark_over(130) and dark_over(255) and dark_over(130)   # in between: stays as it was
+    assert dark_over(None)                                            # unknown: stays as it was
+
+
+def test_timer_picture_is_reused_until_it_changes(widget):
+    pic = widget._timer_picture()
+    assert widget._timer_picture() is pic
+    widget._timer_dark = True
+    assert widget._timer_picture() is not pic
