@@ -426,8 +426,8 @@ POT_W, POT_H = 80, 46
 SCALE = 0.75
 VIEW_W, VIEW_H = round(WIN_W * SCALE), round(WIN_H * SCALE)   # the plant's area in pixels
 TIMER_W = 66                      # extra room right of the plant's area
-TIMER_PX = 14                     # timer font size in pixels (the plant is ~248 px tall)
-TIMER_BOX_W = 80                  # the timer's own width (fits '24:00:00' in a wide font)
+TIMER_PX = 18                     # timer font size in pixels (the plant is ~248 px tall)
+TIMER_BOX_W, TIMER_BOX_H = 104, 42 # the timer's own room (fits '24:00:00' in a wide font, and two lines)
 TIMER_OUTLINE = 1.5               # pixels of outline around the timer's letters, in the opposite colour
 C_TIMER_LIGHT, C_TIMER_DARK = QColor(255, 255, 255), QColor(20, 20, 20)
 # Brightness behind the timer (0..255) at which its letters change colour. Two limits, so that a
@@ -444,7 +444,7 @@ MINI_W, MINI_H = round(VIEW_W * MINI), round(VIEW_H * MINI)
 MINI_STEP = round(208 * MINI)     # pixels from one finished pot to the next (their leaves just clear)
 # Growing pot's centre to the nearest small pot's: its leaves just clear the pot, or the timer on the right.
 MINI_GAP_LEFT = round(POT_W * SCALE / 2) + MINI_STEP // 2 + 2
-MINI_GAP_RIGHT = MINI_GAP_LEFT + 68
+MINI_GAP_RIGHT = MINI_GAP_LEFT + 84
 MAX_FINISHED = 4                  # the oldest makes room beyond this
 MASK_MARGIN = 14   # slack around the leaves in the input mask
 # Planting animation (Start / Restart): a seed drops into the pot, a small watering can tilts in from the right,
@@ -1067,8 +1067,8 @@ class PlantWidget(QWidget):
     @staticmethod
     def _timer_rect():
         """Where the countdown is drawn, in whole window pixels (right of the pot, at pot height)."""
-        h = math.ceil(POT_H * SCALE)
-        return QRect(VIEW_W // 2 + round(POT_W * SCALE / 2) + 3, VIEW_H - h, TIMER_BOX_W, h)
+        return QRect(VIEW_W // 2 + round(POT_W * SCALE / 2) + 3, VIEW_H - TIMER_BOX_H,
+                     TIMER_BOX_W, TIMER_BOX_H)
 
     def _timer_picture(self):
         """The timer's text with its outline, drawn again only when something about it changes."""
