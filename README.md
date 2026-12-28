@@ -54,6 +54,12 @@ A small countdown (`MM:SS`, or `H:MM:SS` over an hour) sits to the right of the 
 until full bloom, starting at the full period when growth starts or a new session begins. It dims while you're idle
 (growth paused) and reads `00:00` once the plant is fully grown.
 
+It is dark over a light background and light over a dark one, with a thin outline in the opposite colour for
+backgrounds that are neither. On X11 the plant looks at the few pixels behind the timer every 1.5 s to choose; they are
+not kept. Wayland doesn't let an app see behind its window, so there the timer stays light with a dark outline.
+
+![The timer, the break and "Break over" on white, black, gray and busy backgrounds](docs/timer.png)
+
 ## Controls
 - Right-click the plant: start/pause/resume, 5-minute break, period +/-5 min, exact period, idle limit, new session, quit.
 - Every launch (including after a reboot) begins as a seed and does **not** grow until you choose
